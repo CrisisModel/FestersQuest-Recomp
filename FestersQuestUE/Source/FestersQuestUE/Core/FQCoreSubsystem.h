@@ -82,6 +82,9 @@ public:
 
 private:
 	FString ResolveRomPath(const FString& ExplicitRomPath) const;
+	FString ResolveSettingsPath() const;
+	void LoadSettingsFromIni();
+	void SaveSettingsToIni() const;
 	void EnsureTextures();
 	void RebuildClassic2DTexture();
 	void RebuildFaithful2DWideTexture();

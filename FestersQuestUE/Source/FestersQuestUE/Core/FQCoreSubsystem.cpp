@@ -1,6 +1,7 @@
 #include "Core/FQCoreSubsystem.h"
 #include "FestersQuestUE.h"
 #include "Engine/Texture2D.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Rendering/Texture2DResource.h"
 #include "TextureResource.h"
@@ -125,7 +126,116 @@ void UFQCoreSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	LatestSnapshot = MakeUnique<FqFrameSnapshot>();
 	FMemory::Memzero(LatestSnapshot.Get(), sizeof(FqFrameSnapshot));
+	LoadSettingsFromIni();
 	LoadRomAutoOrPath(Settings.RomPath);
+}
+
+FString UFQCoreSubsystem::ResolveSettingsPath() const
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT("../fq_settings.ini")));
+}
+
+void UFQCoreSubsystem::LoadSettingsFromIni()
+{
+	const FString IniPath = ResolveSettingsPath();
+	TArray<FString> Lines;
+	if (!FPaths::FileExists(IniPath) || !FFileHelper::LoadFileToStringArray(Lines, *IniPath))
+	{
+		return;
+	}
+
+	for (const FString& RawLine : Lines)
+	{
+		const FString Line = RawLine.TrimStartAndEnd();
+		if (Line.IsEmpty() || Line.StartsWith(TEXT("#")) || Line.StartsWith(TEXT(";")) || Line.StartsWith(TEXT("[")))
+		{
+			continue;
+		}
+		FString Key, Val;
+		if (!Line.Split(TEXT("="), &Key, &Val)) continue;
+		Key = Key.TrimStartAndEnd();
+		Val = Val.TrimStartAndEnd();
+
+		if (Key.Equals(TEXT("VisualMode"), ESearchCase::IgnoreCase))
+		{
+			Settings.VisualMode = (FCString::Atoi(*Val) == 1) ? EFQVisualMode::Classic2D : EFQVisualMode::OctopathHD2D;
+		}
+		else if (Key.Equals(TEXT("CameraTiltDegrees"), ESearchCase::IgnoreCase))
+		{
+			Settings.CameraTiltDegrees = FMath::Clamp(FCString::Atof(*Val), 0.0f, 35.0f);
+		}
+		else if (Key.Equals(TEXT("FilterPreset"), ESearchCase::IgnoreCase))
+		{
+			Settings.FilterPreset = static_cast<EFQFilterPreset>(FMath::Clamp(FCString::Atoi(*Val), 0, 5));
+		}
+		else if (Key.Equals(TEXT("AspectMode"), ESearchCase::IgnoreCase))
+		{
+			Settings.AspectMode = static_cast<EFQAspectMode>(FMath::Clamp(FCString::Atoi(*Val), 0, 4));
+		}
+		else if (Key.Equals(TEXT("FixSpriteFlicker"), ESearchCase::IgnoreCase))
+		{
+			Settings.bFixSpriteFlicker = (FCString::Atoi(*Val) != 0);
+		}
+		else if (Key.Equals(TEXT("ExpandedUltrawideCulling"), ESearchCase::IgnoreCase))
+		{
+			Settings.bExpandedUltrawideCulling = (FCString::Atoi(*Val) != 0);
+		}
+		else if (Key.Equals(TEXT("TurboRate"), ESearchCase::IgnoreCase))
+		{
+			Settings.TurboRate = static_cast<EFQTurboRate>(FMath::Clamp(FCString::Atoi(*Val), 0, 4));
+		}
+		else if (Key.Equals(TEXT("TurboToggleB"), ESearchCase::IgnoreCase))
+		{
+			Settings.bTurboToggleB = (FCString::Atoi(*Val) != 0);
+		}
+		else if (Key.Equals(TEXT("SuppressTurboInMenu"), ESearchCase::IgnoreCase))
+		{
+			Settings.bSuppressTurboInMenu = (FCString::Atoi(*Val) != 0);
+		}
+		else if (Key.Equals(TEXT("EnableSteamControllerGyro"), ESearchCase::IgnoreCase))
+		{
+			Settings.bEnableSteamControllerGyro = (FCString::Atoi(*Val) != 0);
+		}
+		else if (Key.Equals(TEXT("EnableHDHaptics"), ESearchCase::IgnoreCase))
+		{
+			Settings.bEnableHDHaptics = (FCString::Atoi(*Val) != 0);
+		}
+	}
+
+	UE_LOG(LogFestersQuest, Log, TEXT("Loaded settings from %s (Mode=%d Tilt=%.1f Filter=%d Aspect=%d)"),
+		*IniPath, static_cast<int32>(Settings.VisualMode), Settings.CameraTiltDegrees,
+		static_cast<int32>(Settings.FilterPreset), static_cast<int32>(Settings.AspectMode));
+}
+
+void UFQCoreSubsystem::SaveSettingsToIni() const
+{
+	const FString IniPath = ResolveSettingsPath();
+	const FString Content = FString::Printf(
+		TEXT("[FestersQuest]\r\n")
+		TEXT("VisualMode=%d\r\n")
+		TEXT("CameraTiltDegrees=%.1f\r\n")
+		TEXT("FilterPreset=%d\r\n")
+		TEXT("AspectMode=%d\r\n")
+		TEXT("FixSpriteFlicker=%d\r\n")
+		TEXT("ExpandedUltrawideCulling=%d\r\n")
+		TEXT("TurboRate=%d\r\n")
+		TEXT("TurboToggleB=%d\r\n")
+		TEXT("SuppressTurboInMenu=%d\r\n")
+		TEXT("EnableSteamControllerGyro=%d\r\n")
+		TEXT("EnableHDHaptics=%d\r\n"),
+		static_cast<int32>(Settings.VisualMode),
+		Settings.CameraTiltDegrees,
+		static_cast<int32>(Settings.FilterPreset),
+		static_cast<int32>(Settings.AspectMode),
+		Settings.bFixSpriteFlicker ? 1 : 0,
+		Settings.bExpandedUltrawideCulling ? 1 : 0,
+		static_cast<int32>(Settings.TurboRate),
+		Settings.bTurboToggleB ? 1 : 0,
+		Settings.bSuppressTurboInMenu ? 1 : 0,
+		Settings.bEnableSteamControllerGyro ? 1 : 0,
+		Settings.bEnableHDHaptics ? 1 : 0);
+
+	FFileHelper::SaveStringToFile(Content, *IniPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 void UFQCoreSubsystem::Deinitialize()
@@ -262,6 +372,8 @@ void UFQCoreSubsystem::ApplySettings(const FFQSettings& NewSettings)
 			RebuildFaithful2DWideTexture();
 		}
 	}
+
+	SaveSettingsToIni();
 }
 
 uint8 UFQCoreSubsystem::TurboRateToHz(EFQTurboRate Rate)

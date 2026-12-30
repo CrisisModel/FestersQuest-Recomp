@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -14,6 +15,7 @@ namespace FestersQuestSetup
     {
         private const string ExpectedSha256 = "3827DC6D9341105474E8966354AEA5B4114D5957D4D8BFC43D92172750E91260";
         private const long ExpectedRomSize = 262160;
+        private const string DefaultSubfolderName = "FestersQuestHD2D";
 
         private readonly string _appVersion;
         private readonly string _defaultRepoUrl;
@@ -22,6 +24,8 @@ namespace FestersQuestSetup
         private Process _activeProc;
         private bool _cancelRequested;
         private bool _romValid;
+        private bool _loadingSettingsUI;
+        private bool _userForcedSetup;
 
         public MainWindow()
         {
@@ -33,44 +37,75 @@ namespace FestersQuestSetup
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "FestersQuestHD2D", "launcher.cfg");
 
-            Title = $"Fester's Quest HD-2D — Launcher & Setup (v{_appVersion})";
+            Title = $"Fester's Quest HD-2D (v{_appVersion})";
             TxtVersion.Text = $"v{_appVersion}";
 
+            // Wire Setup View events
             BtnRefresh.Click += (_, __) => CheckPrerequisites();
             BtnBrowseWorkspace.Click += (_, __) => BrowseWorkspace();
             BtnBrowseUE5.Click += (_, __) => BrowseUE5();
             BtnBrowseRom.Click += (_, __) => BrowseRom();
-            BoxWorkspace.TextChanged += (_, __) => UpdateWorkspaceStatus();
+            BoxWorkspace.TextChanged += (_, __) => OnWorkspaceChanged();
             BoxRom.TextChanged += (_, __) => VerifyRomPath(BoxRom.Text);
             BtnBuild.Click += async (_, __) => await StartBuildAsync();
             BtnCancel.Click += (_, __) => CancelActiveProcess();
-            BtnLaunch.Click += (_, __) => LaunchGame();
+            BtnBackToPlay.Click += (_, __) => { _userForcedSetup = false; RefreshViewMode(); };
+
+            // Wire Play & Pre-Launch Settings View events
+            BtnPlayMain.Click += (_, __) => LaunchGame();
+            BtnOpenSetup.Click += (_, __) => { _userForcedSetup = true; CheckPrerequisites(); RefreshViewMode(); };
+            BtnResetSettings.Click += (_, __) => ResetSettingsToDefaults();
+
+            CmbVisualMode.SelectionChanged += (_, __) => OnSettingsControlChanged();
+            SldTilt.ValueChanged += (_, __) => OnSettingsControlChanged();
+            CmbFilter.SelectionChanged += (_, __) => OnSettingsControlChanged();
+            CmbAspect.SelectionChanged += (_, __) => OnSettingsControlChanged();
+            TglFlicker.Checked += (_, __) => OnSettingsControlChanged();
+            TglFlicker.Unchecked += (_, __) => OnSettingsControlChanged();
+            TglCulling.Checked += (_, __) => OnSettingsControlChanged();
+            TglCulling.Unchecked += (_, __) => OnSettingsControlChanged();
+            CmbTurbo.SelectionChanged += (_, __) => OnSettingsControlChanged();
+            TglTurboToggle.Checked += (_, __) => OnSettingsControlChanged();
+            TglTurboToggle.Unchecked += (_, __) => OnSettingsControlChanged();
+            TglGyro.Checked += (_, __) => OnSettingsControlChanged();
+            TglGyro.Unchecked += (_, __) => OnSettingsControlChanged();
+            TglHaptics.Checked += (_, __) => OnSettingsControlChanged();
+            TglHaptics.Unchecked += (_, __) => OnSettingsControlChanged();
+
             Closing += (_, __) => CancelActiveProcess();
 
             InitializeWorkspace();
             CheckPrerequisites();
+            LoadGameSettingsIntoUI();
+            RefreshViewMode();
         }
 
         private void InitializeWorkspace()
         {
-            // 1. Check if exe is running inside or right next to a cloned repository
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-            foreach (string candidate in new[] { exeDir, Directory.GetParent(exeDir)?.FullName ?? "" })
+            string localSubfolder = Path.Combine(exeDir, DefaultSubfolderName);
+
+            // 1. If launcher is placed directly inside an existing repository or packaged workspace, use it
+            if (IsValidRepoDir(exeDir) || IsGameInstalled(exeDir))
             {
-                if (IsValidRepoDir(candidate))
-                {
-                    BoxWorkspace.Text = candidate;
-                    return;
-                }
+                BoxWorkspace.Text = exeDir;
+                return;
             }
 
-            // 2. Check saved launcher workspace config
+            // 2. If the portable subfolder right next to the launcher already exists, prefer it!
+            if (IsGameInstalled(localSubfolder) || IsValidRepoDir(localSubfolder))
+            {
+                BoxWorkspace.Text = localSubfolder;
+                return;
+            }
+
+            // 3. Check saved custom folder if user previously installed elsewhere and it still exists
             try
             {
                 if (File.Exists(_configPath))
                 {
                     string saved = File.ReadAllText(_configPath).Trim();
-                    if (!string.IsNullOrEmpty(saved))
+                    if (!string.IsNullOrEmpty(saved) && (IsGameInstalled(saved) || IsValidRepoDir(saved)))
                     {
                         BoxWorkspace.Text = saved;
                         return;
@@ -79,10 +114,8 @@ namespace FestersQuestSetup
             }
             catch { }
 
-            // 3. Default standalone install folder
-            BoxWorkspace.Text = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "FestersQuestHD2D");
+            // 4. Default: clean subfolder right next to the launcher executable!
+            BoxWorkspace.Text = localSubfolder;
         }
 
         private void SaveWorkspaceConfig(string path)
@@ -106,63 +139,178 @@ namespace FestersQuestSetup
             catch { return false; }
         }
 
-        private string GetGameExePath()
+        private static string GetGameExePathFor(string ws)
         {
-            string ws = BoxWorkspace.Text?.Trim() ?? "";
-            if (string.IsNullOrEmpty(ws)) return "";
+            if (string.IsNullOrWhiteSpace(ws)) return "";
             try { return Path.Combine(ws, "Packaged", "Windows", "FestersQuestUE.exe"); }
             catch { return ""; }
         }
 
-        private void UpdateWorkspaceStatus()
+        private static bool IsGameInstalled(string ws)
+        {
+            string exe = GetGameExePathFor(ws);
+            return !string.IsNullOrEmpty(exe) && File.Exists(exe);
+        }
+
+        private string GetSettingsIniPath()
         {
             string ws = BoxWorkspace.Text?.Trim() ?? "";
-            string exe = GetGameExePath();
-            bool hasRepo = IsValidRepoDir(ws);
-            bool hasGame = !string.IsNullOrEmpty(exe) && File.Exists(exe);
+            if (string.IsNullOrEmpty(ws)) return "";
+            try { return Path.Combine(ws, "Packaged", "Windows", "fq_settings.ini"); }
+            catch { return ""; }
+        }
 
-            if (hasRepo && hasGame)
-            {
-                TxtWorkspaceStatus.Text = "Repository & packaged game detected — ready to Launch or Rebuild.";
-                TxtWorkspaceStatus.Foreground = Brushes.LightGreen;
-            }
-            else if (hasRepo)
-            {
-                TxtWorkspaceStatus.Text = "Repository detected — ready to build and package.";
-                TxtWorkspaceStatus.Foreground = Brushes.LightSkyBlue;
-            }
-            else if (!string.IsNullOrEmpty(_defaultRepoUrl))
-            {
-                TxtWorkspaceStatus.Text = $"Standalone mode: Setup will clone {_defaultRepoUrl} into this folder.";
-                TxtWorkspaceStatus.Foreground = Brushes.Khaki;
-            }
-            else
-            {
-                TxtWorkspaceStatus.Text = "Select your cloned Fester's Quest repository folder (contains tools\\build_and_package.ps1).";
-                TxtWorkspaceStatus.Foreground = Brushes.Khaki;
-            }
-
+        private void OnWorkspaceChanged()
+        {
+            string ws = BoxWorkspace.Text?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(BoxRom.Text) && !string.IsNullOrEmpty(ws))
             {
                 try
                 {
                     string localRom = Path.Combine(ws, "Fester's Quest (USA).nes");
-                    if (File.Exists(localRom))
-                    {
-                        BoxRom.Text = localRom;
-                    }
+                    if (File.Exists(localRom)) BoxRom.Text = localRom;
                 }
                 catch { }
             }
 
-            UpdateLaunchButton();
+            if (IsGameInstalled(ws))
+            {
+                LoadGameSettingsIntoUI();
+            }
+            RefreshViewMode();
         }
 
-        private void UpdateLaunchButton()
+        private void RefreshViewMode()
         {
-            string exe = GetGameExePath();
-            BtnLaunch.IsEnabled = (_activeProc == null) && !string.IsNullOrEmpty(exe) && File.Exists(exe);
+            string ws = BoxWorkspace.Text?.Trim() ?? "";
+            bool installed = IsGameInstalled(ws);
+            bool showPlay = installed && !_userForcedSetup && (_activeProc == null);
+
+            PlayView.Visibility = showPlay ? Visibility.Visible : Visibility.Collapsed;
+            SetupView.Visibility = showPlay ? Visibility.Collapsed : Visibility.Visible;
+            BtnBackToPlay.Visibility = (installed && _activeProc == null) ? Visibility.Visible : Visibility.Collapsed;
+
+            if (installed)
+            {
+                TxtStatusPill.Text = "● READY TO PLAY";
+                TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(91, 227, 161));
+                BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(22, 50, 40));
+                BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(38, 104, 78));
+                BtnBuild.Content = "Update & Rebuild Game";
+            }
+            else
+            {
+                TxtStatusPill.Text = "● SETUP REQUIRED";
+                TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(244, 206, 106));
+                BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(49, 39, 20));
+                BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(118, 92, 42));
+                BtnBuild.Content = "Install & Build Game";
+            }
         }
+
+        // ---------------- Pre-Launch Game Settings Sync ----------------
+
+        private void LoadGameSettingsIntoUI()
+        {
+            _loadingSettingsUI = true;
+            try
+            {
+                var s = GameSettings.Load(GetSettingsIniPath());
+                CmbVisualMode.SelectedIndex = s.VisualMode == 1 ? 1 : 0;
+                SldTilt.Value = s.CameraTiltDegrees;
+                CmbFilter.SelectedIndex = Math.Max(0, Math.Min(5, s.FilterPreset));
+                CmbAspect.SelectedIndex = Math.Max(0, Math.Min(4, s.AspectMode));
+                TglFlicker.IsChecked = s.FixSpriteFlicker;
+                TglCulling.IsChecked = s.ExpandedUltrawideCulling;
+                CmbTurbo.SelectedIndex = Math.Max(0, Math.Min(4, s.TurboRate));
+                TglTurboToggle.IsChecked = s.TurboToggleB;
+                TglGyro.IsChecked = s.EnableSteamControllerGyro;
+                TglHaptics.IsChecked = s.EnableHDHaptics;
+                UpdateTiltReadout();
+            }
+            finally
+            {
+                _loadingSettingsUI = false;
+            }
+        }
+
+        private GameSettings ReadSettingsFromUI()
+        {
+            return new GameSettings
+            {
+                VisualMode = CmbVisualMode.SelectedIndex == 1 ? 1 : 0,
+                CameraTiltDegrees = Math.Round(SldTilt.Value * 2.0) / 2.0,
+                FilterPreset = Math.Max(0, CmbFilter.SelectedIndex),
+                AspectMode = Math.Max(0, CmbAspect.SelectedIndex),
+                FixSpriteFlicker = TglFlicker.IsChecked == true,
+                ExpandedUltrawideCulling = TglCulling.IsChecked == true,
+                TurboRate = Math.Max(0, CmbTurbo.SelectedIndex),
+                TurboToggleB = TglTurboToggle.IsChecked == true,
+                SuppressTurboInMenu = true,
+                EnableSteamControllerGyro = TglGyro.IsChecked == true,
+                EnableHDHaptics = TglHaptics.IsChecked == true
+            };
+        }
+
+        private void UpdateTiltReadout()
+        {
+            bool is2D = CmbVisualMode.SelectedIndex == 1;
+            double tilt = Math.Round(SldTilt.Value * 2.0) / 2.0;
+            SldTilt.IsEnabled = !is2D;
+            if (is2D)
+            {
+                TxtTiltReadout.Text = "Disabled (Faithful 2D)";
+            }
+            else if (tilt <= 0.05)
+            {
+                TxtTiltReadout.Text = "0.0° (Faithful 2D)";
+            }
+            else
+            {
+                TxtTiltReadout.Text = string.Format(CultureInfo.InvariantCulture, "{0:0.0}°", tilt);
+            }
+        }
+
+        private void OnSettingsControlChanged()
+        {
+            if (_loadingSettingsUI) return;
+            UpdateTiltReadout();
+
+            string ws = BoxWorkspace.Text?.Trim() ?? "";
+            if (IsGameInstalled(ws))
+            {
+                ReadSettingsFromUI().Save(GetSettingsIniPath());
+                TxtSettingsSaved.Text = "✓ Settings saved";
+            }
+        }
+
+        private void ResetSettingsToDefaults()
+        {
+            _loadingSettingsUI = true;
+            try
+            {
+                var def = new GameSettings();
+                CmbVisualMode.SelectedIndex = def.VisualMode;
+                SldTilt.Value = def.CameraTiltDegrees;
+                CmbFilter.SelectedIndex = def.FilterPreset;
+                CmbAspect.SelectedIndex = def.AspectMode;
+                TglFlicker.IsChecked = def.FixSpriteFlicker;
+                TglCulling.IsChecked = def.ExpandedUltrawideCulling;
+                CmbTurbo.SelectedIndex = def.TurboRate;
+                TglTurboToggle.IsChecked = def.TurboToggleB;
+                TglGyro.IsChecked = def.EnableSteamControllerGyro;
+                TglHaptics.IsChecked = def.EnableHDHaptics;
+                UpdateTiltReadout();
+            }
+            finally
+            {
+                _loadingSettingsUI = false;
+            }
+            OnSettingsControlChanged();
+            TxtSettingsSaved.Text = "✓ Restored default settings";
+        }
+
+        // ---------------- Toolchain & ROM Checks ----------------
 
         private static string FindExecutableInPath(string exeName, params string[] extraPaths)
         {
@@ -203,10 +351,8 @@ namespace FestersQuestSetup
                 {
                     string output = p.StandardOutput.ReadToEnd().Trim();
                     p.WaitForExit(4000);
-                    string first = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length > 0
-                        ? output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0]
-                        : null;
-                    return string.IsNullOrWhiteSpace(first) ? null : first;
+                    string[] lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    return lines.Length > 0 ? lines[0] : null;
                 }
             }
             catch { return null; }
@@ -220,7 +366,6 @@ namespace FestersQuestSetup
                 try
                 {
                     string json = File.ReadAllText(manifest);
-                    // Lightweight match for UE_5.9 InstallLocation without external JSON packages
                     var m = Regex.Match(json, "\"InstallLocation\"\\s*:\\s*\"([^\"]+)\"\\s*,[^\\{\\}]*\"AppName\"\\s*:\\s*\"UE_5\\.9\"|\"AppName\"\\s*:\\s*\"UE_5\\.9\"[^\\{\\}]*\"InstallLocation\"\\s*:\\s*\"([^\"]+)\"");
                     if (m.Success)
                     {
@@ -256,32 +401,33 @@ namespace FestersQuestSetup
 
         private void CheckPrerequisites()
         {
-            string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
-            TxtGit.Text = git != null ? "[OK] Git found" : "[MISSING] Git (git-scm.com)";
-            TxtGit.Foreground = git != null ? Brushes.LightGreen : Brushes.Salmon;
+            var okBrush = new SolidColorBrush(Color.FromRgb(91, 227, 161));
+            var errBrush = new SolidColorBrush(Color.FromRgb(242, 125, 125));
 
-            string cmake = FindExecutableInPath("cmake.exe", @"C:\Program Files\CMake\bin\cmake.exe");
-            TxtCMake.Text = cmake != null ? "[OK] CMake found" : "[MISSING] CMake 3.20+ (cmake.org)";
-            TxtCMake.Foreground = cmake != null ? Brushes.LightGreen : Brushes.Salmon;
+            bool hasGit = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe") != null;
+            TxtGit.Text = hasGit ? "✓ Git" : "✕ Git";
+            TxtGit.Foreground = hasGit ? okBrush : errBrush;
 
-            string vs = FindVS2022();
-            TxtVS.Text = vs != null ? "[OK] Visual Studio 2022 C++" : "[MISSING] Visual Studio 2022 C++ Workload";
-            TxtVS.Foreground = vs != null ? Brushes.LightGreen : Brushes.Salmon;
+            bool hasCMake = FindExecutableInPath("cmake.exe", @"C:\Program Files\CMake\bin\cmake.exe") != null;
+            TxtCMake.Text = hasCMake ? "✓ CMake" : "✕ CMake";
+            TxtCMake.Foreground = hasCMake ? okBrush : errBrush;
+
+            bool hasVS = FindVS2022() != null;
+            TxtVS.Text = hasVS ? "✓ VS 2022 C++" : "✕ VS 2022 C++";
+            TxtVS.Foreground = hasVS ? okBrush : errBrush;
 
             string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             bool hasNet =
                 File.Exists(Path.Combine(pf86, @"Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8.1\mscorlib.dll")) ||
                 File.Exists(Path.Combine(pf86, @"Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\mscorlib.dll"));
-            TxtNet.Text = hasNet ? "[OK] .NET Framework 4.8+ SDK" : "[MISSING] .NET Framework 4.8.1 SDK";
-            TxtNet.Foreground = hasNet ? Brushes.LightGreen : Brushes.Salmon;
+            TxtNet.Text = hasNet ? "✓ .NET 4.8+ SDK" : "✕ .NET 4.8+ SDK";
+            TxtNet.Foreground = hasNet ? okBrush : errBrush;
 
             if (string.IsNullOrWhiteSpace(BoxUE5.Text))
             {
                 string ue = AutoDetectUE59();
                 if (!string.IsNullOrEmpty(ue)) BoxUE5.Text = ue;
             }
-
-            UpdateWorkspaceStatus();
         }
 
         private void VerifyRomPath(string path)
@@ -289,8 +435,8 @@ namespace FestersQuestSetup
             _romValid = false;
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
-                TxtRomStatus.Text = "Select your legally dumped Fester's Quest (USA).nes (262,160 bytes)";
-                TxtRomStatus.Foreground = Brushes.LightSteelBlue;
+                TxtRomBadge.Text = "Select Fester's Quest (USA).nes";
+                TxtRomBadge.Foreground = new SolidColorBrush(Color.FromRgb(143, 160, 196));
                 return;
             }
 
@@ -306,20 +452,20 @@ namespace FestersQuestSetup
 
                 if (hash == ExpectedSha256 && info.Length == ExpectedRomSize)
                 {
-                    TxtRomStatus.Text = "VERIFIED: Fester's Quest (USA).nes (MMC1/SLROM, 262,160 bytes, SHA-256 OK)";
-                    TxtRomStatus.Foreground = Brushes.LightGreen;
+                    TxtRomBadge.Text = "✓ Verified USA ROM (SHA-256 OK)";
+                    TxtRomBadge.Foreground = new SolidColorBrush(Color.FromRgb(91, 227, 161));
                     _romValid = true;
                 }
                 else
                 {
-                    TxtRomStatus.Text = $"WARNING: Checksum mismatch ({info.Length:N0} bytes, SHA-256 {hash.Substring(0, 12)}...). Expected USA iNES dump.";
-                    TxtRomStatus.Foreground = Brushes.Khaki;
+                    TxtRomBadge.Text = $"⚠ Unverified ROM ({info.Length:N0} bytes)";
+                    TxtRomBadge.Foreground = new SolidColorBrush(Color.FromRgb(244, 206, 106));
                 }
             }
             catch (Exception ex)
             {
-                TxtRomStatus.Text = $"Error reading ROM: {ex.Message}";
-                TxtRomStatus.Foreground = Brushes.Salmon;
+                TxtRomBadge.Text = $"Error: {ex.Message}";
+                TxtRomBadge.Foreground = new SolidColorBrush(Color.FromRgb(242, 125, 125));
             }
         }
 
@@ -327,7 +473,7 @@ namespace FestersQuestSetup
         {
             using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
             {
-                dlg.Description = "Select the Fester's Quest repository or install folder";
+                dlg.Description = "Select the Fester's Quest install folder";
                 if (!string.IsNullOrWhiteSpace(BoxWorkspace.Text) && Directory.Exists(BoxWorkspace.Text))
                     dlg.SelectedPath = BoxWorkspace.Text;
                 if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
@@ -357,6 +503,8 @@ namespace FestersQuestSetup
                     BoxRom.Text = dlg.FileName;
             }
         }
+
+        // ---------------- Install & Build Pipeline ----------------
 
         private void AppendLog(string line)
         {
@@ -414,7 +562,7 @@ namespace FestersQuestSetup
 
             if (string.IsNullOrEmpty(ws))
             {
-                MessageBox.Show("Please specify a project/install folder.", "Folder Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Please choose an install folder.", "Install Folder Required", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (string.IsNullOrEmpty(rom) || !File.Exists(rom))
@@ -442,18 +590,16 @@ namespace FestersQuestSetup
             ProgBar.Value = 4;
             BtnBuild.IsEnabled = false;
             BtnCancel.IsEnabled = true;
-            BtnLaunch.IsEnabled = false;
+            BtnBackToPlay.Visibility = Visibility.Collapsed;
 
             try
             {
-                // Standalone download support: clone repository automatically if workspace isn't cloned yet,
-                // or fast-forward pull updates if already cloned.
                 string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
                 if (!IsValidRepoDir(ws))
                 {
                     if (string.IsNullOrEmpty(_defaultRepoUrl))
                     {
-                        AppendLog("[ERR] Workspace does not contain tools\\build_and_package.ps1 and no default repository URL was embedded.");
+                        AppendLog("[ERR] Folder does not contain tools\\build_and_package.ps1 and no repository URL was embedded.");
                         return;
                     }
                     if (git == null)
@@ -462,7 +608,7 @@ namespace FestersQuestSetup
                         return;
                     }
 
-                    string parentDir = Directory.GetParent(ws.TrimEnd('\\'))?.FullName ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    string parentDir = Directory.GetParent(ws.TrimEnd('\\'))?.FullName ?? AppDomain.CurrentDomain.BaseDirectory;
                     Directory.CreateDirectory(parentDir);
                     AppendLog($"Cloning {_defaultRepoUrl} into {ws}...");
                     int cloneCode = await RunProcessAsync(git, $"clone \"{_defaultRepoUrl}\" \"{ws}\"", parentDir);
@@ -499,12 +645,14 @@ namespace FestersQuestSetup
                 if (allowUnverified) args.Add("-AllowUnverifiedRom");
 
                 int exitCode = await RunProcessAsync("powershell.exe", string.Join(" ", args), ws);
-                if (exitCode == 0 && !_cancelRequested)
+                if (exitCode == 0 && !_cancelRequested && IsGameInstalled(ws))
                 {
                     ProgBar.Value = 100;
-                    AppendLog(Environment.NewLine + "Setup finished successfully! Click 'Launch Fester's Quest' to play.");
+                    LoadGameSettingsIntoUI();
+                    _userForcedSetup = false;
+                    TxtSettingsSaved.Text = "✓ Installation complete! Ready to play.";
                 }
-                else
+                else if (!_cancelRequested)
                 {
                     AppendLog(Environment.NewLine + $"Setup exited with code {exitCode}. Review the log above for details.");
                 }
@@ -518,7 +666,7 @@ namespace FestersQuestSetup
                 _activeProc = null;
                 BtnBuild.IsEnabled = true;
                 BtnCancel.IsEnabled = false;
-                UpdateWorkspaceStatus();
+                RefreshViewMode();
             }
         }
 
@@ -538,10 +686,15 @@ namespace FestersQuestSetup
 
         private void LaunchGame()
         {
-            string exe = GetGameExePath();
+            string ws = BoxWorkspace.Text?.Trim() ?? "";
+            string exe = GetGameExePathFor(ws);
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
             {
-                SaveWorkspaceConfig(BoxWorkspace.Text.Trim());
+                SaveWorkspaceConfig(ws);
+                // Persist latest launcher settings right before launching UE5
+                ReadSettingsFromUI().Save(GetSettingsIniPath());
+                TxtSettingsSaved.Text = "✓ Settings applied";
+
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exe,
