@@ -1674,6 +1674,19 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 		return Idx;
 	};
 
+	// Distinguish Fester's body tiles (0x10..0x4F) and ground item pickup tiles (0xE2..0xE6, 0xF2..0xF6:
+	// WHIP, GUN, $, KEY, POTION/BULB) so pickups and nearby blue enemies NEVER merge with Fester or jump into the air!
+	auto IsFesterBodyTile = [](uint16 PpuTile) -> bool
+	{
+		const int32 T = PpuTile & 0xFF;
+		return (T >= 0x10 && T <= 0x4F);
+	};
+	auto IsItemPickupTile = [](uint16 PpuTile) -> bool
+	{
+		const int32 T = PpuTile & 0xFF;
+		return (T >= 0xE2 && T <= 0xE6) || (T >= 0xF2 && T <= 0xF6);
+	};
+
 	if (!bCorridor3D)
 	{
 		for (int32 i = 0; i < 64; ++i)
@@ -1681,11 +1694,15 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 			const FqSpriteInfo& A = Snapshot.sprites[i];
 			if (!A.active || A.is_hud) continue;
 			const int32 AH = A.tall_16 ? 16 : 8;
+			const bool bAFester = IsFesterBodyTile(A.ppu_tile_top);
+			const bool bAPickup = IsItemPickupTile(A.ppu_tile_top);
 			for (int32 j = i + 1; j < 64; ++j)
 			{
 				const FqSpriteInfo& B = Snapshot.sprites[j];
 				if (!B.active || B.is_hud) continue;
 				if (A.behind_bg != B.behind_bg || A.palette_idx != B.palette_idx) continue;
+				if (bAFester != IsFesterBodyTile(B.ppu_tile_top)) continue;
+				if (bAPickup != IsItemPickupTile(B.ppu_tile_top)) continue;
 				const int32 BH = B.tall_16 ? 16 : 8;
 				const int32 Dx = FMath::Abs(A.x - B.x);
 				const int32 Dy = FMath::Abs(A.y - B.y);
@@ -1750,6 +1767,8 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 		{
 			const FqSpriteInfo& S = Snapshot.sprites[i];
 			if (!S.active || S.is_hud) continue;
+			// Item pickups on the ground must NEVER inherit Fester's or an enemy's FootY!
+			if (IsItemPickupTile(S.ppu_tile_top)) continue;
 			const int32 R = FindRoot(i);
 			if (R == FesterRoot) continue;
 
@@ -1782,9 +1801,9 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 					FrontOffsetCm[i]  = 0.25f;
 					continue;
 				}
-				if (bOverlapsFester && SMaxY <= ClusterBottomY[FesterRoot])
+				if (bOverlapsFester && ClusterCount[R] == 1 && SMaxY <= ClusterBottomY[FesterRoot])
 				{
-					// Shot/projectile emerging from Fester's barrel when firing downward
+					// Single-tile shot/projectile emerging from Fester's barrel when firing downward
 					EffectiveFootY[i] = ClusterBottomY[FesterRoot];
 					FrontOffsetCm[i]  = 0.70f;
 					continue;
