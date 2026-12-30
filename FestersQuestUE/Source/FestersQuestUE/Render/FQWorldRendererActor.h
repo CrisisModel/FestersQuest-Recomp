@@ -59,6 +59,14 @@ private:
 		const FVector& Normal, const FVector2D& UVMin, const FVector2D& UVMax,
 		const FLinearColor& Tint, bool bFlipU = false, bool bFlipV = false);
 
+	// Helper to emit a smooth-shaded quad with per-vertex normals (for cylindrical pillars & pipes)
+	static void AppendSmoothQuad(
+		TArray<FVector>& Verts, TArray<int32>& Tris, TArray<FVector>& Normals,
+		TArray<FVector2D>& UVs, TArray<FLinearColor>& Colors,
+		const FVector& V0, const FVector& V1, const FVector& V2, const FVector& V3,
+		const FVector& N0, const FVector& N1, const FVector& N2, const FVector& N3,
+		const FVector2D& UVMin, const FVector2D& UVMax, const FLinearColor& Tint);
+
 	// Compute UV box in our 1024x256 (or 2048x512) live CHR atlas
 	static void GetAtlasTileUV(int32 PpuTileIdx, int32 PaletteSet0To7, FVector2D& OutMin, FVector2D& OutMax);
 	// Compute UV box in our 256x128 alpha-masked foliage atlas

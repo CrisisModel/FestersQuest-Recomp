@@ -89,7 +89,7 @@ static uint16_t fq_resolve_abs_chr_tile(uint16_t pattern_table, uint8_t tile_id)
     return (uint16_t)(byte_off >> 4);
 }
 
-/* Classify Fester's Quest tiles for 2.5D height & PBR response. */
+/* Classify Fester's Quest tiles for Octopath-style 2.5D height & PBR response. */
 static uint8_t fq_classify_tile(uint8_t mode, uint8_t raw_tile, uint8_t palette_idx)
 {
     if (mode == FQ_MODE_INVENTORY_PAUSE || mode == FQ_MODE_TITLE_OR_INTRO) {
@@ -199,7 +199,7 @@ static uint8_t fq_detect_game_mode(const FqFrameSnapshot *snap, uint8_t *out_hea
     }
 
     /* Strict CHR-bank whitelist for Fester's Quest (32 x 4KB CHR banks):
-     * ONLY 4 BG CHR banks belong to the 3 scrolling 2.5D world maps:
+     * ONLY 4 BG CHR banks belong to the 3 scrolling HD-2D world maps:
      *   - 0x00000, 0x01000 (CHR 0/1): Overworld (PRG Bank 0)
      *   - 0x03000 (CHR 3): Sewers (PRG Bank 1)
      *   - 0x04000 (CHR 4): Alien Spaceship / UFO (PRG Bank 2)
@@ -572,6 +572,34 @@ static uint8_t fq_classify_rom_metatile(int bank, uint8_t mt, int quad, uint8_t 
             if (out_meta) *out_meta = (quad >= 2) ? 1 : 0;
             return FQ_TILE_WALL_FRONT;
         }
+        /* Bridge Guardrails (West rail: 0x78 body, 0x7A south end; East rail: 0x7C north, 0x7D body, 0x7E south).
+         * Non-rail road halves stay flat ground (0 cm); rail column renders as a narrow raised metal guardrail!
+         * meta: bit 0 = East side (7C/7D/7E), bit 1 = North cap, bit 2 = South cap (caps refined with neighbors below). */
+        if (mt == 0x78 || mt == 0x7A) {
+            if (quad == 0 || quad == 2) return FQ_TILE_GROUND; /* Pure flat road (Tile 01) */
+            if (mt == 0x7A && quad == 3) return FQ_TILE_GROUND; /* Flat road past south rail end (Tile 0A) */
+            if (out_meta) *out_meta = (mt == 0x7A && quad == 1) ? 0x04 : 0x00;
+            return FQ_TILE_GUARDRAIL;
+        }
+        if (mt == 0x7C || mt == 0x7D || mt == 0x7E) {
+            if (quad == 1 || quad == 3) return FQ_TILE_GROUND; /* Flat road shoulder (Tile 13) */
+            if (mt == 0x7E && quad == 2) return FQ_TILE_GROUND; /* Flat road shadow past south rail end (Tile 5A) */
+            uint16_t gmeta = 0x01; /* East side */
+            if (mt == 0x7C && quad == 0) gmeta |= 0x02; /* North end cap */
+            if (mt == 0x7E && quad == 0) gmeta |= 0x04; /* South end cap */
+            if (out_meta) *out_meta = gmeta;
+            return FQ_TILE_GUARDRAIL;
+        }
+        /* Roadside Traffic Light (1x3 metatiles: 0x80 signal top, 0x81 signal bot + pole, 0x82 pedestal base).
+         * Renders upright over flat asphalt with pedestal base, thin metal pole, and slim 3D signal box!
+         * meta: bits [0..2] = local row 0..5, bit 3 = right col (quad 1/3) */
+        if (mt == 0x80 || mt == 0x81 || mt == 0x82) {
+            uint16_t row_base = (mt == 0x80) ? 0 : ((mt == 0x81) ? 2 : 4);
+            uint16_t local_row = row_base + ((quad >= 2) ? 1 : 0);
+            uint16_t is_right = (quad == 1 || quad == 3) ? 0x08 : 0;
+            if (out_meta) *out_meta = local_row | is_right;
+            return FQ_TILE_TRAFFICLIGHT;
+        }
         /* Remaining solid obstacles (stone wall tops C0/BF, fences, railings) */
         return FQ_TILE_WALL;
     }
@@ -588,11 +616,28 @@ static uint8_t fq_classify_rom_metatile(int bank, uint8_t mt, int quad, uint8_t 
         if (attr_byte == 0x82) {
             return FQ_TILE_EMBANKMENT;
         }
-        /* Sewer wall south-facing vertical pipe fronts (0x20..0x23, 0x42, 0x49):
-         * Always 1 metatile (2 tiles) directly below flat sewer wall tops (+24 cm), descending down to 0 cm! */
-        if (mt == 0x20 || mt == 0x21 || mt == 0x22 || mt == 0x23 || mt == 0x42 || mt == 0x49) {
+        /* Sewer wall south-facing vertical pipe fronts (0x20..0x23, 0x2E ladder bottom, 0x42, 0x49):
+         * Always 1 metatile (2 tiles) directly below flat sewer wall tops (+24 cm), descending flush down to 0 cm! */
+        if (mt == 0x20 || mt == 0x21 || mt == 0x22 || mt == 0x23 || mt == 0x2E || mt == 0x42 || mt == 0x49) {
             if (out_meta) *out_meta = (quad >= 2) ? 1 : 0;
             return FQ_TILE_WALL_FRONT;
+        }
+        /* Cylindrical stone pillars (vertical N-S: 0x6D top, 0x6E mid, 0x6F circular bottom end)
+         * and horizontal cylindrical pipes (E-W: 0x5D left end, 0x5E mid, 0x5F right end, 0x70 broken left end). */
+        if (mt == 0x6D || mt == 0x6E || mt == 0x6F) {
+            uint16_t row_base = (mt == 0x6D) ? 0 : ((mt == 0x6E) ? 2 : 4);
+            uint16_t local_row = row_base + ((quad >= 2) ? 1 : 0);
+            uint16_t is_right = (quad == 1 || quad == 3) ? 0x10 : 0;
+            if (out_meta) *out_meta = (uint16_t)((local_row << 1) | is_right);
+            return FQ_TILE_PILLAR;
+        }
+        if (mt == 0x5D || mt == 0x5E || mt == 0x5F || mt == 0x70) {
+            uint16_t pmeta = 0x01; /* Horizontal E-W cylinder */
+            if (quad >= 2) pmeta |= 0x02; /* Bottom half */
+            if ((mt == 0x5D || mt == 0x70) && (quad == 0 || quad == 2)) pmeta |= 0x04; /* West cap */
+            if (mt == 0x5F && (quad == 1 || quad == 3))                 pmeta |= 0x08; /* East cap */
+            if (out_meta) *out_meta = pmeta;
+            return FQ_TILE_PILLAR;
         }
         return (flg == 0xC0 || flg == 0x80) ? FQ_TILE_WALL : fq_classify_tile(mode, raw_tile, palette_idx);
     }
@@ -782,6 +827,15 @@ static void fq_decode_rom_map_cell(const uint8_t *bp, int bank, int32_t tx, int3
         meta = (uint16_t)((tile_row & 0x0F) | ((total_tiles & 0x0F) << 4) | flags);
     }
 
+    /* For Overworld bridge West guardrails (0x78), flag the topmost tile when north neighbor isn't 0x78 */
+    if (!out_of_bounds && dst->tile_class == FQ_TILE_GUARDRAIL && bank == 0 && mt == 0x78 && quad < 2) {
+        int mx = tx >> 1;
+        int my = ty >> 1;
+        if (my == 0 || bp[(my - 1) * 128 + mx] != 0x78) {
+            meta |= 0x02; /* North end cap */
+        }
+    }
+
     /* For Overworld & Sewer vertical wall fronts (descending from +24 cm wall top down to 0 cm ground),
      * flag exposed West/East ends so closed vertical wall end cheeks seal the wall cleanly! */
     if (!out_of_bounds && dst->tile_class == FQ_TILE_WALL_FRONT) {
@@ -791,13 +845,13 @@ static void fq_decode_rom_map_cell(const uint8_t *bp, int bank, int32_t tx, int3
         if ((quad == 0 || quad == 2) && mx > 0) {
             uint8_t lmt = bp[my * 128 + (mx - 1)];
             int same = (bank == 0) ? (lmt == 0x9A || lmt == 0x9B || lmt == 0x9C || lmt == 0xC0 || lmt == 0xBF)
-                                   : (lmt == 0x20 || lmt == 0x21 || lmt == 0x22 || lmt == 0x23 || lmt == 0x42 || lmt == 0x49);
+                                   : (lmt == 0x20 || lmt == 0x21 || lmt == 0x22 || lmt == 0x23 || lmt == 0x2E || lmt == 0x42 || lmt == 0x49);
             if (!same) flags |= 0x10; /* Exposed West end */
         }
         if ((quad == 1 || quad == 3) && mx + 1 < 128) {
             uint8_t rmt = bp[my * 128 + (mx + 1)];
             int same = (bank == 0) ? (rmt == 0x9A || rmt == 0x9B || rmt == 0x9C || rmt == 0xC0 || rmt == 0xBF)
-                                   : (rmt == 0x20 || rmt == 0x21 || rmt == 0x22 || rmt == 0x23 || rmt == 0x42 || rmt == 0x49);
+                                   : (rmt == 0x20 || rmt == 0x21 || rmt == 0x22 || rmt == 0x23 || rmt == 0x2E || rmt == 0x42 || rmt == 0x49);
             if (!same) flags |= 0x20; /* Exposed East end */
         }
         meta |= flags;

@@ -245,6 +245,26 @@ void AFQWorldRendererActor::AppendQuad(
 	Tris.Add(Base + 0); Tris.Add(Base + 3); Tris.Add(Base + 2);
 }
 
+void AFQWorldRendererActor::AppendSmoothQuad(
+	TArray<FVector>& Verts, TArray<int32>& Tris, TArray<FVector>& Normals,
+	TArray<FVector2D>& UVs, TArray<FLinearColor>& Colors,
+	const FVector& V0, const FVector& V1, const FVector& V2, const FVector& V3,
+	const FVector& N0, const FVector& N1, const FVector& N2, const FVector& N3,
+	const FVector2D& UVMin, const FVector2D& UVMax, const FLinearColor& Tint)
+{
+	const int32 Base = Verts.Num();
+	Verts.Add(V0); Verts.Add(V1); Verts.Add(V2); Verts.Add(V3);
+	Normals.Add(N0); Normals.Add(N1); Normals.Add(N2); Normals.Add(N3);
+	UVs.Add(FVector2D(UVMin.X, UVMin.Y));
+	UVs.Add(FVector2D(UVMax.X, UVMin.Y));
+	UVs.Add(FVector2D(UVMax.X, UVMax.Y));
+	UVs.Add(FVector2D(UVMin.X, UVMax.Y));
+	Colors.Add(Tint); Colors.Add(Tint); Colors.Add(Tint); Colors.Add(Tint);
+
+	Tris.Add(Base + 0); Tris.Add(Base + 2); Tris.Add(Base + 1);
+	Tris.Add(Base + 0); Tris.Add(Base + 3); Tris.Add(Base + 2);
+}
+
 void AFQWorldRendererActor::BuildClassic2DQuad()
 {
 	// Authentic NTSC 4:3 display aspect ratio (1280 x 960 cm -> exact 4:3 frame, matching real NES CRT proportions!)
@@ -516,8 +536,8 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 				if (SubRole == 0)
 				{
-					// Grounded tree trunk rising cleanly from grass (0.35 cm) into the shadowed lower boughs (10 cm)
-					const float TopZ = 10.0f;
+					// Grounded tree trunk rising cleanly from grass (0.35 cm) into the shadowed lower boughs (8 cm)
+					const float TopZ = 8.0f;
 					const float BotZ = 0.35f;
 					const FVector TrunkNorm = FVector(BotZ - TopZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
 					const int32 FBase = FolVerts.Num();
@@ -535,8 +555,8 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				}
 				else if (SubRole == 5 || SubRole == 6)
 				{
-					// Plump 3-tier volumetric standalone bush (5, 11, 17 cm)
-					static constexpr float BushZ[3]     = { 5.0f, 11.0f, 17.0f };
+					// Plump 3-tier volumetric standalone bush (4, 9, 14 cm)
+					static constexpr float BushZ[3]     = { 4.0f, 9.0f, 14.0f };
 					static constexpr float BushShade[3] = { 0.56f, 0.78f, 1.00f };
 					for (int32 Layer = 0; Layer < 3; ++Layer)
 					{
@@ -556,11 +576,39 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 						FolColors[FBase + 3] = FLinearColor(FadeBL * S, FadeBL * S, FadeBL * S, 1.0f);
 					}
 				}
+				else if (SubRole == 1)
+				{
+					// Southern lower tree-crown front edge directly above the trunk: smoothly ramps from low boughs
+					// (4..14 cm at BotX) up to the full seamless 5-tier canopy (8..26 cm at TopX) so Fester NEVER
+					// clips into the canopy when standing right against a tree row, with ZERO horizontal seams!
+					static constexpr float FrontBotZ[5]   = { 4.0f,  6.5f,  9.0f, 11.5f, 14.0f };
+					static constexpr float FrontTopZ[5]   = { 8.0f, 12.5f, 17.0f, 21.5f, 26.0f };
+					static constexpr float CanopyShade[5] = { 0.48f, 0.61f, 0.74f, 0.87f, 1.00f };
+					for (int32 Layer = 0; Layer < 5; ++Layer)
+					{
+						const float BZ = FrontBotZ[Layer];
+						const float TZ = FrontTopZ[Layer];
+						const float S  = CanopyShade[Layer];
+						const FVector CrownNorm = FVector(BZ - TZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
+						const int32 FBase = FolVerts.Num();
+						AppendQuad(
+							FolVerts, FolTris, FolNormals, FolUVs, FolColors,
+							FVector(TopX, LeftY,  TZ),
+							FVector(TopX, RightY, TZ),
+							FVector(BotX, RightY, BZ),
+							FVector(BotX, LeftY,  BZ),
+							CrownNorm, FolUVMin, FolUVMax, FLinearColor::White);
+						FolColors[FBase + 0] = FLinearColor(FadeTL * S, FadeTL * S, FadeTL * S, 1.0f);
+						FolColors[FBase + 1] = FLinearColor(FadeTR * S, FadeTR * S, FadeTR * S, 1.0f);
+						FolColors[FBase + 2] = FLinearColor(FadeBR * S, FadeBR * S, FadeBR * S, 1.0f);
+						FolColors[FBase + 3] = FLinearColor(FadeBL * S, FadeBL * S, FadeBL * S, 1.0f);
+					}
+				}
 				else
 				{
-					// Full 5-tier volumetric tree canopy (8..36 cm): 100% unwarped pixel art, 100% seamless across all corners!
-					static constexpr float CanopyZ[5]     = { 8.0f, 15.0f, 22.0f, 29.0f, 36.0f };
-					static constexpr float CanopyShade[5] = { 0.44f, 0.58f, 0.72f, 0.86f, 1.00f };
+					// Full 5-tier volumetric tree canopy (8..26 cm): 100% unwarped pixel art, 100% seamless across all corners!
+					static constexpr float CanopyZ[5]     = { 8.0f, 12.5f, 17.0f, 21.5f, 26.0f };
+					static constexpr float CanopyShade[5] = { 0.48f, 0.61f, 0.74f, 0.87f, 1.00f };
 					for (int32 Layer = 0; Layer < 5; ++Layer)
 					{
 						const float Z = CanopyZ[Layer];
@@ -582,7 +630,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				continue;
 			}
 
-			// 1B. SCULPTED ALPHA-MASKED PARK BENCHES (low seat + angled backrest over flat grass, ZERO cubical walls!)
+			// 1B. SCULPTED ALPHA-MASKED PARK BENCHES (exterior grass masked transparent + soft 2-tier grounded profile, ZERO hard box edges!)
 			if (Cell.tile_class == FQ_TILE_BENCH)
 			{
 				// Clean seamless grass beneath the bench
@@ -605,43 +653,51 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const bool bIsRightCol    = (Cell.reserved & 0x04) != 0;
 				const bool bBackrestWest  = (Cell.reserved & 0x10) != 0;
 
-				// Contoured low bench cross-section: seat at 5..6 cm, angled backrest rising to 12 cm,
-				// tapering cleanly to 0 cm at the bottom grass edge (row 3) so legs/shadows sit grounded!
-				float ZL = 5.5f, ZR = 5.5f;
+				// Soft contoured bench profile: gentle low seat (3.5..5 cm) + reclined backrest (5..9.5 cm),
+				// smoothly tapered at north/south ends so benches sit grounded on the lawn with ZERO sharp rim!
+				float ZL = 4.5f, ZR = 4.5f;
 				if (!bBackrestWest)
 				{
 					// 1D/2D: Seat on West (left col), Backrest on East (right col, facing western light!)
-					if (!bIsRightCol) { ZL = 4.5f; ZR = 6.0f; }
-					else              { ZL = 6.0f; ZR = 12.0f; }
+					if (!bIsRightCol) { ZL = 3.5f; ZR = 5.0f; }
+					else              { ZL = 5.0f; ZR = 9.5f; }
 				}
 				else
 				{
 					// 1E/2E: Backrest on West (left col), Seat on East (right col)
-					if (!bIsRightCol) { ZL = 12.0f; ZR = 6.0f; }
-					else              { ZL = 6.0f;  ZR = 4.5f; }
+					if (!bIsRightCol) { ZL = 9.5f; ZR = 5.0f; }
+					else              { ZL = 5.0f; ZR = 3.5f; }
 				}
 
-				const float TopScale = (LocalRow == 0) ? 0.92f : 1.0f;
-				const float BotScale = (LocalRow == 3) ? 0.0f  : 1.0f;
-
-				const FVector V0(TopX, LeftY,  ZL * TopScale);
-				const FVector V1(TopX, RightY, ZR * TopScale);
-				const FVector V2(BotX, RightY, ZR * BotScale);
-				const FVector V3(BotX, LeftY,  ZL * BotScale);
-				const FVector BenchNorm = FVector::CrossProduct(V1 - V0, V2 - V0).GetSafeNormal();
+				const float TopScale = (LocalRow == 0) ? 0.65f : 1.0f;
+				const float BotScale = (LocalRow == 3) ? 0.08f : 1.0f;
 
 				FVector2D FolUVMin, FolUVMax;
 				GetFoliageTileUV(BgOffset + Cell.raw_tile, FolUVMin, FolUVMax);
 
-				const int32 FBase = FolVerts.Num();
-				AppendQuad(
-					FolVerts, FolTris, FolNormals, FolUVs, FolColors,
-					V0, V1, V2, V3,
-					BenchNorm, FolUVMin, FolUVMax, FLinearColor::White);
-				FolColors[FBase + 0] = FLinearColor(FadeTL, FadeTL, FadeTL, 1.0f);
-				FolColors[FBase + 1] = FLinearColor(FadeTR, FadeTR, FadeTR, 1.0f);
-				FolColors[FBase + 2] = FLinearColor(FadeBR, FadeBR, FadeBR, 1.0f);
-				FolColors[FBase + 3] = FLinearColor(FadeBL, FadeBL, FadeBL, 1.0f);
+				// 2-tier stacked alpha-masked depth (grounded lower wood shadow + sculpted top seat/backrest)
+				static constexpr float BenchLayerMul[2]   = { 0.48f, 1.00f };
+				static constexpr float BenchLayerShade[2] = { 0.66f, 1.00f };
+				for (int32 Layer = 0; Layer < 2; ++Layer)
+				{
+					const float Mul = BenchLayerMul[Layer];
+					const float S   = BenchLayerShade[Layer];
+					const FVector V0(TopX, LeftY,  ZL * TopScale * Mul);
+					const FVector V1(TopX, RightY, ZR * TopScale * Mul);
+					const FVector V2(BotX, RightY, ZR * BotScale * Mul);
+					const FVector V3(BotX, LeftY,  ZL * BotScale * Mul);
+					const FVector BenchNorm = FVector::CrossProduct(V1 - V0, V2 - V0).GetSafeNormal();
+
+					const int32 FBase = FolVerts.Num();
+					AppendQuad(
+						FolVerts, FolTris, FolNormals, FolUVs, FolColors,
+						V0, V1, V2, V3,
+						BenchNorm, FolUVMin, FolUVMax, FLinearColor::White);
+					FolColors[FBase + 0] = FLinearColor(FadeTL * S, FadeTL * S, FadeTL * S, 1.0f);
+					FolColors[FBase + 1] = FLinearColor(FadeTR * S, FadeTR * S, FadeTR * S, 1.0f);
+					FolColors[FBase + 2] = FLinearColor(FadeBR * S, FadeBR * S, FadeBR * S, 1.0f);
+					FolColors[FBase + 3] = FLinearColor(FadeBL * S, FadeBL * S, FadeBL * S, 1.0f);
+				}
 				continue;
 			}
 
@@ -987,6 +1043,349 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				continue;
 			}
 
+			// 6. SMOOTH CYLINDRICAL STONE PILLARS (Bank 1: 6D/6E/6F vertical N-S & 5D/5E/5F/70 horizontal E-W)
+			// Subdivided into smooth curved half-cylinder arches with per-vertex analytical cylindrical normals!
+			if (Cell.tile_class == FQ_TILE_PILLAR)
+			{
+				const bool bHorizontal = (Cell.reserved & 0x01) != 0;
+				FVector2D UVMin, UVMax;
+				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				const FLinearColor CylTint(EdgeFade, EdgeFade, EdgeFade, 1.0f);
+				constexpr int32 Subdiv = 4;
+
+				if (!bHorizontal)
+				{
+					// Vertical (North-South) fluted stone cylinder across 2 tiles wide (u in [0..1]) x 6 tiles long
+					const int32 LocalRow   = static_cast<int32>((Cell.reserved >> 1) & 0x07);
+					const bool bIsRightCol = (Cell.reserved & 0x10) != 0;
+					const float UBase      = bIsRightCol ? 0.5f : 0.0f;
+					constexpr float CylR   = 20.0f;
+
+					const float TopMul = (LocalRow == 0) ? 0.0f : 1.0f;
+					const float BotMul = (LocalRow == 5) ? 0.0f : 1.0f;
+
+					for (int32 s = 0; s < Subdiv; ++s)
+					{
+						const float F0 = static_cast<float>(s) / static_cast<float>(Subdiv);
+						const float F1 = static_cast<float>(s + 1) / static_cast<float>(Subdiv);
+						const float U0 = UBase + F0 * 0.5f;
+						const float U1 = UBase + F1 * 0.5f;
+
+						const float Y0 = FMath::Lerp(LeftY, RightY, F0);
+						const float Y1 = FMath::Lerp(LeftY, RightY, F1);
+
+						const float Sin0 = FMath::Sin(PI * U0);
+						const float Cos0 = FMath::Cos(PI * U0);
+						const float Sin1 = FMath::Sin(PI * U1);
+						const float Cos1 = FMath::Cos(PI * U1);
+
+						const float Z00 = CylR * Sin0 * TopMul;
+						const float Z01 = CylR * Sin1 * TopMul;
+						const float Z10 = CylR * Sin0 * BotMul;
+						const float Z11 = CylR * Sin1 * BotMul;
+
+						const FVector BarrelN0 = FVector(0.0f, -Cos0, FMath::Max(0.15f, Sin0)).GetSafeNormal();
+						const FVector BarrelN1 = FVector(0.0f, -Cos1, FMath::Max(0.15f, Sin1)).GetSafeNormal();
+						const FVector N0 = (LocalRow == 0) ? FVector(0.35f, -Cos0 * 0.5f, 0.85f).GetSafeNormal() : BarrelN0;
+						const FVector N1 = (LocalRow == 0) ? FVector(0.35f, -Cos1 * 0.5f, 0.85f).GetSafeNormal() : BarrelN1;
+						const FVector N2 = (LocalRow == 5) ? FVector(-0.55f, -Cos1 * 0.35f, 0.78f).GetSafeNormal() : BarrelN1;
+						const FVector N3 = (LocalRow == 5) ? FVector(-0.55f, -Cos0 * 0.35f, 0.78f).GetSafeNormal() : BarrelN0;
+
+						const FVector2D SubUVMin(FMath::Lerp(UVMin.X, UVMax.X, F0), UVMin.Y);
+						const FVector2D SubUVMax(FMath::Lerp(UVMin.X, UVMax.X, F1), UVMax.Y);
+
+						AppendSmoothQuad(
+							TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+							FVector(TopX, Y0, Z00), FVector(TopX, Y1, Z01),
+							FVector(BotX, Y1, Z11), FVector(BotX, Y0, Z10),
+							N0, N1, N2, N3, SubUVMin, SubUVMax, CylTint);
+					}
+				}
+				else
+				{
+					// Horizontal (East-West) stone cylinder pipe across 2 tiles tall (v in [0..1])
+					const bool bIsBotRow  = (Cell.reserved & 0x02) != 0;
+					const bool bIsWestCap = (Cell.reserved & 0x04) != 0;
+					const bool bIsEastCap = (Cell.reserved & 0x08) != 0;
+					const float VBase     = bIsBotRow ? 0.5f : 0.0f;
+					constexpr float CylR  = 18.0f;
+
+					const float LeftMul  = bIsWestCap ? 0.0f : 1.0f;
+					const float RightMul = bIsEastCap ? 0.0f : 1.0f;
+
+					for (int32 s = 0; s < Subdiv; ++s)
+					{
+						const float F0 = static_cast<float>(s) / static_cast<float>(Subdiv);
+						const float F1 = static_cast<float>(s + 1) / static_cast<float>(Subdiv);
+						const float V0 = VBase + F0 * 0.5f;
+						const float V1 = VBase + F1 * 0.5f;
+
+						const float X0 = FMath::Lerp(TopX, BotX, F0);
+						const float X1 = FMath::Lerp(TopX, BotX, F1);
+
+						const float Sin0 = FMath::Sin(PI * V0);
+						const float Cos0 = FMath::Cos(PI * V0);
+						const float Sin1 = FMath::Sin(PI * V1);
+						const float Cos1 = FMath::Cos(PI * V1);
+
+						const float Z00 = CylR * Sin0 * LeftMul;
+						const float Z01 = CylR * Sin0 * RightMul;
+						const float Z10 = CylR * Sin1 * LeftMul;
+						const float Z11 = CylR * Sin1 * RightMul;
+
+						const FVector BarrelN0 = FVector(Cos0, 0.0f, FMath::Max(0.15f, Sin0)).GetSafeNormal();
+						const FVector BarrelN1 = FVector(Cos1, 0.0f, FMath::Max(0.15f, Sin1)).GetSafeNormal();
+						const FVector N0 = bIsWestCap ? FVector(Cos0 * 0.5f, -0.55f, 0.72f).GetSafeNormal() : BarrelN0;
+						const FVector N3 = bIsWestCap ? FVector(Cos1 * 0.5f, -0.55f, 0.72f).GetSafeNormal() : BarrelN1;
+						const FVector N1 = bIsEastCap ? FVector(Cos0 * 0.5f,  0.55f, 0.72f).GetSafeNormal() : BarrelN0;
+						const FVector N2 = bIsEastCap ? FVector(Cos1 * 0.5f,  0.55f, 0.72f).GetSafeNormal() : BarrelN1;
+
+						const FVector2D SubUVMin(UVMin.X, FMath::Lerp(UVMin.Y, UVMax.Y, F0));
+						const FVector2D SubUVMax(UVMax.X, FMath::Lerp(UVMin.Y, UVMax.Y, F1));
+
+						AppendSmoothQuad(
+							TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+							FVector(X0, LeftY, Z00), FVector(X0, RightY, Z01),
+							FVector(X1, RightY, Z11), FVector(X1, LeftY, Z10),
+							N0, N1, N2, N3, SubUVMin, SubUVMax, CylTint);
+					}
+				}
+				continue;
+			}
+
+			// 7. BRIDGE GUARDRAILS (Bank 0: 78/7A West rail & 7C/7D/7E East rail)
+			// Flat road beneath + sleek narrow raised steel guardrail beam (Z = 4.5..10 cm) on discrete posts!
+			if (Cell.tile_class == FQ_TILE_GUARDRAIL)
+			{
+				const bool bIsEastSide = (Cell.reserved & 0x01) != 0;
+				const bool bNorthCap   = (Cell.reserved & 0x02) != 0;
+				const bool bSouthCap   = (Cell.reserved & 0x04) != 0;
+
+				FVector2D UVMin, UVMax;
+				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+
+				// Flat road & painted rail shadow underneath at Z = 0 cm
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(TopX, LeftY,  0.0f),
+					FVector(TopX, RightY, 0.0f),
+					FVector(BotX, RightY, 0.0f),
+					FVector(BotX, LeftY,  0.0f),
+					FVector::UpVector, UVMin, UVMax, FLinearColor(EdgeFade, EdgeFade, EdgeFade, 1.0f));
+
+				// Exact pixel column range of the metal rail itself (West Tile 09: px 3..6; East Tile 37/59: px 0..5)
+				const float PxStart = bIsEastSide ? 0.0f : 3.0f;
+				const float PxEnd   = bIsEastSide ? 5.0f : 6.0f;
+				const float RailY0  = LeftY + PxStart * FQ_PX_SCALE;
+				const float RailY1  = LeftY + PxEnd   * FQ_PX_SCALE;
+
+				const FVector2D TopUVMin(FMath::Lerp(UVMin.X, UVMax.X, PxStart / 8.0f), UVMin.Y);
+				const FVector2D TopUVMax(FMath::Lerp(UVMin.X, UVMax.X, PxEnd   / 8.0f), UVMax.Y);
+
+				// Clean uniform metallic steel UV strip (pure steel-grey pixels, ZERO black shadow zebra stripes!)
+				const float SteelU0 = bIsEastSide ? (0.25f / 8.0f) : (4.25f / 8.0f);
+				const float SteelU1 = bIsEastSide ? (1.75f / 8.0f) : (5.75f / 8.0f);
+				const FVector2D SteelUVMin(FMath::Lerp(UVMin.X, UVMax.X, SteelU0), UVMin.Y);
+				const FVector2D SteelUVMax(FMath::Lerp(UVMin.X, UVMax.X, SteelU1), UVMax.Y);
+
+				constexpr float BeamTopZ = 10.0f;
+				constexpr float BeamBotZ = 4.5f;
+
+				// Raised horizontal steel guardrail beam (top, west, east, and north/south end caps)
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(TopX, RailY0, BeamTopZ),
+					FVector(TopX, RailY1, BeamTopZ),
+					FVector(BotX, RailY1, BeamTopZ),
+					FVector(BotX, RailY0, BeamTopZ),
+					FVector::UpVector, TopUVMin, TopUVMax, FLinearColor(EdgeFade, EdgeFade, EdgeFade, 1.0f));
+
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(TopX, RailY0, BeamTopZ),
+					FVector(BotX, RailY0, BeamTopZ),
+					FVector(BotX, RailY0, BeamBotZ),
+					FVector(TopX, RailY0, BeamBotZ),
+					FVector(0.0f, -1.0f, 0.0f), SteelUVMin, SteelUVMax, WestWallTint);
+
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(BotX, RailY1, BeamTopZ),
+					FVector(TopX, RailY1, BeamTopZ),
+					FVector(TopX, RailY1, BeamBotZ),
+					FVector(BotX, RailY1, BeamBotZ),
+					FVector(0.0f, 1.0f, 0.0f), SteelUVMin, SteelUVMax, EastWallTint);
+
+				if (bNorthCap)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(TopX, RailY1, BeamTopZ),
+						FVector(TopX, RailY0, BeamTopZ),
+						FVector(TopX, RailY0, 0.0f),
+						FVector(TopX, RailY1, 0.0f),
+						FVector(1.0f, 0.0f, 0.0f), SteelUVMin, SteelUVMax, EastWallTint);
+				}
+				if (bSouthCap)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(BotX, RailY0, BeamTopZ),
+						FVector(BotX, RailY1, BeamTopZ),
+						FVector(BotX, RailY1, 0.0f),
+						FVector(BotX, RailY0, 0.0f),
+						FVector(-1.0f, 0.0f, 0.0f), SteelUVMin, SteelUVMax, SouthWallTint);
+				}
+
+				// Discrete steel guardrail support post centered in each tile segment (Z = 4.5 down to 0 cm)
+				const float PostMidX = 0.5f * (TopX + BotX);
+				const float PostX0   = PostMidX + 4.0f;
+				const float PostX1   = PostMidX - 4.0f;
+				const float PostY0   = RailY0 + 2.0f;
+				const float PostY1   = RailY1 - 2.0f;
+				const FLinearColor PostWestTint(EdgeFade * 0.68f, EdgeFade * 0.70f, EdgeFade * 0.74f, 1.0f);
+				const FLinearColor PostEastTint(EdgeFade * 0.36f, EdgeFade * 0.38f, EdgeFade * 0.44f, 1.0f);
+				const FLinearColor PostSouthTint(EdgeFade * 0.52f, EdgeFade * 0.54f, EdgeFade * 0.60f, 1.0f);
+
+				AppendQuad(TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(PostX0, PostY0, BeamBotZ), FVector(PostX1, PostY0, BeamBotZ),
+					FVector(PostX1, PostY0, 0.0f),     FVector(PostX0, PostY0, 0.0f),
+					FVector(0.0f, -1.0f, 0.0f), SteelUVMin, SteelUVMax, PostWestTint);
+				AppendQuad(TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(PostX1, PostY1, BeamBotZ), FVector(PostX0, PostY1, BeamBotZ),
+					FVector(PostX0, PostY1, 0.0f),     FVector(PostX1, PostY1, 0.0f),
+					FVector(0.0f, 1.0f, 0.0f), SteelUVMin, SteelUVMax, PostEastTint);
+				AppendQuad(TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(PostX1, PostY0, BeamBotZ), FVector(PostX1, PostY1, BeamBotZ),
+					FVector(PostX1, PostY1, 0.0f),     FVector(PostX1, PostY0, 0.0f),
+					FVector(-1.0f, 0.0f, 0.0f), SteelUVMin, SteelUVMax, PostSouthTint);
+				continue;
+			}
+
+			// 8. UPRIGHT 3D ROADSIDE TRAFFIC LIGHT (Bank 0: 80/81/82)
+			// Flat asphalt beneath + grounded pedestal (0..32 cm) + slender metal pole (32..48 cm) + slim 3D signal head (48..96 cm)!
+			if (Cell.tile_class == FQ_TILE_TRAFFICLIGHT)
+			{
+				const int32 LocalRow   = static_cast<int32>(Cell.reserved & 0x07);
+				const bool bIsRightCol = (Cell.reserved & 0x08) != 0;
+
+				// Seamless flat asphalt road (Col 0 = Tile 01, Col 1 = Tile 13 road edge) underneath at Z = 0 cm
+				FVector2D RoadUVMin, RoadUVMax;
+				GetAtlasTileUV(BgOffset + (bIsRightCol ? 0x13 : 0x01), 3, RoadUVMin, RoadUVMax);
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(TopX, LeftY,  0.0f),
+					FVector(TopX, RightY, 0.0f),
+					FVector(BotX, RightY, 0.0f),
+					FVector(BotX, LeftY,  0.0f),
+					FVector::UpVector, RoadUVMin, RoadUVMax, FLinearColor(EdgeFade, EdgeFade, EdgeFade, 1.0f));
+
+				// Row 3 Right Col is pure flat road (no pole pixels); nothing else to extrude!
+				if (LocalRow == 3 && bIsRightCol)
+				{
+					continue;
+				}
+
+				FVector2D UVMin, UVMax;
+				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				FVector2D MetalUVMin, MetalUVMax;
+				GetAtlasTileUV(BgOffset + 0x01, 3, MetalUVMin, MetalUVMax); // Clean uniform dark-grey steel
+
+				// Steep upright elevation profile: Z = 0 cm at pedestal base (Row 5 BotX) -> 96 cm at signal top (Row 0 TopX)
+				const float TopZ = static_cast<float>(6 - LocalRow) * 16.0f;
+				const float BotZ = static_cast<float>(5 - LocalRow) * 16.0f;
+				const FVector FaceNorm = FVector(BotZ - TopZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
+				const FLinearColor LightFaceTint(EdgeFade, EdgeFade, EdgeFade, 1.0f);
+				const FLinearColor SteelWest(EdgeFade * 0.88f, EdgeFade * 0.90f, EdgeFade * 0.94f, 1.0f);
+				const FLinearColor SteelEast(EdgeFade * 0.36f, EdgeFade * 0.38f, EdgeFade * 0.46f, 1.0f);
+				const FLinearColor SteelDark(EdgeFade * 0.28f, EdgeFade * 0.30f, EdgeFade * 0.36f, 1.0f);
+
+				float PxStart = 0.0f, PxEnd = 8.0f;
+				float DepthZ = 14.0f;
+				bool bGroundedBase = false;
+
+				if (LocalRow >= 4) // Pedestal base (Rows 4..5, px 0..12 across both cols)
+				{
+					PxStart = 0.0f;
+					PxEnd   = bIsRightCol ? 4.0f : 8.0f;
+					bGroundedBase = true;
+				}
+				else if (LocalRow == 3) // Slim freestanding upright metal pole (Col 0 px 4.5..7.5 only!)
+				{
+					PxStart = 4.5f;
+					PxEnd   = 7.5f;
+					DepthZ  = 10.0f;
+				}
+				else // Slim 3D signal light housing box (Rows 0..2, px 1..12 across both cols)
+				{
+					PxStart = bIsRightCol ? 0.0f : 1.0f;
+					PxEnd   = bIsRightCol ? 4.0f : 8.0f;
+					DepthZ  = 14.0f;
+				}
+
+				const float Y0 = LeftY + PxStart * FQ_PX_SCALE;
+				const float Y1 = LeftY + PxEnd   * FQ_PX_SCALE;
+				const FVector2D SubUVMin(FMath::Lerp(UVMin.X, UVMax.X, PxStart / 8.0f), UVMin.Y);
+				const FVector2D SubUVMax(FMath::Lerp(UVMin.X, UVMax.X, PxEnd   / 8.0f), UVMax.Y);
+
+				// Front textured face (crisp ROM traffic light lenses / pole / pedestal!)
+				AppendQuad(
+					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+					FVector(TopX, Y0, TopZ), FVector(TopX, Y1, TopZ),
+					FVector(BotX, Y1, BotZ), FVector(BotX, Y0, BotZ),
+					FaceNorm, SubUVMin, SubUVMax, LightFaceTint);
+
+				const float BackTopZ = bGroundedBase ? 0.0f : (TopZ - DepthZ);
+				const float BackBotZ = bGroundedBase ? 0.0f : (BotZ - DepthZ);
+
+				// West side face (on left edge of each part)
+				if (!bIsRightCol)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(TopX, Y0, TopZ),     FVector(BotX, Y0, BotZ),
+						FVector(BotX, Y0, BackBotZ), FVector(TopX, Y0, BackTopZ),
+						FVector(0.0f, -1.0f, 0.0f), MetalUVMin, MetalUVMax, SteelWest);
+				}
+				// East side face (on right edge of each part — also Col 0 for the narrow pole!)
+				if (bIsRightCol || LocalRow == 3)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(BotX, Y1, BotZ),     FVector(TopX, Y1, TopZ),
+						FVector(TopX, Y1, BackTopZ), FVector(BotX, Y1, BackBotZ),
+						FVector(0.0f, 1.0f, 0.0f), MetalUVMin, MetalUVMax, SteelEast);
+				}
+				// Top caps (top of signal box Row 0 + top of pedestal cabinet Row 4)
+				if (LocalRow == 0 || LocalRow == 4)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(TopX, Y1, TopZ),     FVector(TopX, Y0, TopZ),
+						FVector(TopX, Y0, BackTopZ), FVector(TopX, Y1, BackTopZ),
+						FVector(1.0f, 0.0f, 0.0f), MetalUVMin, MetalUVMax, SteelEast);
+				}
+				// Underside of signal head (Row 2) overhanging the thin pole
+				if (LocalRow == 2)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(BotX, Y0, BotZ),     FVector(BotX, Y1, BotZ),
+						FVector(BotX, Y1, BackBotZ), FVector(BotX, Y0, BackBotZ),
+						FVector(-1.0f, 0.0f, 0.0f), MetalUVMin, MetalUVMax, SteelDark);
+				}
+				// Back face for suspended pole & signal head (airtight silhouette & crisp cast shadow!)
+				if (!bGroundedBase)
+				{
+					AppendQuad(
+						TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+						FVector(TopX, Y1, BackTopZ), FVector(TopX, Y0, BackTopZ),
+						FVector(BotX, Y0, BackBotZ), FVector(BotX, Y1, BackBotZ),
+						-FaceNorm, MetalUVMin, MetalUVMax, SteelDark);
+				}
+				continue;
+			}
+
 			float ZHeight = 0.0f;
 			switch (Cell.tile_class)
 			{
@@ -1189,16 +1588,20 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 	SprUVs.Reset();
 	SprColors.Reset();
 
-	// Align sprite card pitch closely to the camera plane (slight upright Octopath bias) so scrolling
-	// enemies & power-ups never suffer oblique nearest-neighbor pixel-row wobbling, while still casting
-	// crisp 3D shadows and rising off the ground cleanly across 0..35 deg tilt!
-	const float StandDeg = FMath::Clamp(TiltDegrees * 1.35f, 0.0f, 52.0f);
+	// Stand sprites cleanly upright (Tilt + 18 deg) with exact cosine height compensation (1/cos(Stand - Tilt))
+	// so projected vertical pixel size stays 1:1 with ZERO wobbling/foreshortening, shadows stay grounded at feet,
+	// and Fester NEVER clips into tree canopies when standing right against them!
+	const float ClampedTilt = FMath::Clamp(TiltDegrees, 0.0f, 35.0f);
+	const float StandDeg = FMath::Clamp(ClampedTilt + 18.0f, 18.0f, 52.0f);
 	const float StandRad = FMath::DegreesToRadians(StandDeg);
-	const float UpZ   = FMath::Sin(StandRad);
-	const float BackX = FMath::Cos(StandRad);
+	const float TiltRad  = FMath::DegreesToRadians(ClampedTilt);
+	const float HeightComp = 1.0f / FMath::Max(0.75f, FMath::Cos(StandRad - TiltRad));
+	const float UnitUpZ   = FMath::Sin(StandRad);
+	const float UnitBackX = FMath::Cos(StandRad);
+	const float UpZ   = UnitUpZ * HeightComp;
+	const float BackX = UnitBackX * HeightComp;
 
 	// Exact unit vector toward the tilted camera (shifting overlays along this ray gives ZERO pixel drift!)
-	const float TiltRad = FMath::DegreesToRadians(FMath::Clamp(TiltDegrees, 0.0f, 35.0f));
 	const float CamDirX = -FMath::Sin(TiltRad);
 	const float CamDirZ =  FMath::Cos(TiltRad);
 
@@ -1426,7 +1829,7 @@ void AFQWorldRendererActor::BuildSpriteCardsGeometry(const FqFrameSnapshot& Snap
 				FVector(TopX, RightY, TopZ),
 				FVector(BotX, RightY, BotZ),
 				FVector(BotX, LeftY,  BotZ),
-				FVector(-UpZ, 0.0f, BackX), UVMin, UVMax, FLinearColor::White, Sp.hflip != 0, bFlipV);
+				FVector(-UnitUpZ, 0.0f, UnitBackX), UVMin, UVMax, FLinearColor::White, Sp.hflip != 0, bFlipV);
 		};
 
 		if (Sp.tall_16)

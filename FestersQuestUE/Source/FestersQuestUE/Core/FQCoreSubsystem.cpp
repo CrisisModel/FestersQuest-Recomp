@@ -911,13 +911,19 @@ void UFQCoreSubsystem::RebuildMaskedFoliageAtlasTexture()
 		}
 		else if (LocalTile == 0x2B || LocalTile == 0x2C || LocalTile == 0x3B || LocalTile == 0x3C ||
 		         LocalTile == 0x4C || LocalTile == 0x5C ||
-		         LocalTile == 0x4D || LocalTile == 0x5D || LocalTile == 0x4E || LocalTile == 0x5E)
+		         LocalTile == 0x4D || LocalTile == 0x5D || LocalTile == 0x4E || LocalTile == 0x5E ||
+		         LocalTile == 0x40 || LocalTile == 0x50 || LocalTile == 0x43 || LocalTile == 0x53 ||
+		         LocalTile == 0x44 || LocalTile == 0x54 || LocalTile == 0x47 || LocalTile == 0x57)
 		{
-			// Border flood-fill ONLY from the true exterior sides of each rounded tree/bush tile
-			const bool bSeedTop   = (LocalTile == 0x2C || LocalTile == 0x3C || LocalTile == 0x4D || LocalTile == 0x5D);
-			const bool bSeedBot   = (LocalTile == 0x4C || LocalTile == 0x5C || LocalTile == 0x4E || LocalTile == 0x5E);
-			const bool bSeedLeft  = (LocalTile == 0x2C || LocalTile == 0x3B || LocalTile == 0x5C || LocalTile == 0x4D || LocalTile == 0x4E);
-			const bool bSeedRight = (LocalTile == 0x3C || LocalTile == 0x2B || LocalTile == 0x4C || LocalTile == 0x5D || LocalTile == 0x5E);
+			// Border flood-fill ONLY from the true exterior sides of each rounded tree/bush/bench tile
+			// (for park bench tiles 40/50/43/53/44/54/47/57, all color-2 pixels are exterior grass!)
+			const bool bIsBenchTile =
+				(LocalTile == 0x40 || LocalTile == 0x50 || LocalTile == 0x43 || LocalTile == 0x53 ||
+				 LocalTile == 0x44 || LocalTile == 0x54 || LocalTile == 0x47 || LocalTile == 0x57);
+			const bool bSeedTop   = bIsBenchTile || (LocalTile == 0x2C || LocalTile == 0x3C || LocalTile == 0x4D || LocalTile == 0x5D);
+			const bool bSeedBot   = bIsBenchTile || (LocalTile == 0x4C || LocalTile == 0x5C || LocalTile == 0x4E || LocalTile == 0x5E);
+			const bool bSeedLeft  = bIsBenchTile || (LocalTile == 0x2C || LocalTile == 0x3B || LocalTile == 0x5C || LocalTile == 0x4D || LocalTile == 0x4E);
+			const bool bSeedRight = bIsBenchTile || (LocalTile == 0x3C || LocalTile == 0x2B || LocalTile == 0x4C || LocalTile == 0x5D || LocalTile == 0x5E);
 
 			int32 Qx[64], Qy[64];
 			int32 QHead = 0, QTail = 0;

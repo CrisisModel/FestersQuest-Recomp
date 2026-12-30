@@ -39,7 +39,7 @@ typedef enum FqGameMode {
     FQ_MODE_INVENTORY_PAUSE = 6
 } FqGameMode;
 
-/* Heuristic + ROM-aware tile surface classification for 2.5D extrusion. */
+/* Heuristic + ROM-aware tile surface classification for Octopath-style HD-2D extrusion. */
 typedef enum FqTileClass {
     FQ_TILE_GROUND     = 0, /* Flat road, grass, sewer floor */
     FQ_TILE_LOW_PROP   = 1, /* Curbs, low shrubs, grates, small details */
@@ -52,9 +52,12 @@ typedef enum FqTileClass {
     FQ_TILE_TREE       = 8, /* Organic alpha-masked trees & bushes (no cubical walls!) */
     FQ_TILE_KIOSK      = 9, /* 3D sloped-facade kiosk buildings (Hot Dog stands) */
     FQ_TILE_EMBANKMENT = 10,/* Raised-platform south sides dropping down into water (Sewers) */
-    FQ_TILE_BENCH      = 11,/* Sculpted low alpha-masked park benches (non-cubical) */
-    FQ_TILE_WALL_FRONT = 12,/* South-facing vertical wall faces descending from +24 cm to 0 cm */
-    FQ_TILE_HOUSE      = 13 /* Upright 3D houses, manors & office buildings with pitched/flat roofs */
+    FQ_TILE_BENCH        = 11,/* Sculpted low alpha-masked park benches (non-cubical) */
+    FQ_TILE_WALL_FRONT   = 12,/* South-facing vertical wall faces descending from +24 cm to 0 cm */
+    FQ_TILE_HOUSE        = 13,/* Upright 3D houses, manors & office buildings with pitched/flat roofs */
+    FQ_TILE_PILLAR       = 14,/* Smooth cylindrical stone pillars & horizontal pipes (Bank 1 Sewers) */
+    FQ_TILE_GUARDRAIL    = 15,/* Narrow raised metal bridge guardrails over flat road (Bank 0) */
+    FQ_TILE_TRAFFICLIGHT = 16 /* Upright 3D roadside traffic signal post (Bank 0) */
 } FqTileClass;
 
 enum FqEventFlags {
@@ -138,7 +141,7 @@ typedef struct FqFrameSnapshot {
     uint8_t      sprite_16px;
     uint8_t      ppu_mask;
     uint8_t      reserved;
-    /* Extended tile grid centered around current playfield for 2.5D & Ultrawide (up to 32:9).
+    /* Extended tile grid centered around current playfield for HD-2D & Ultrawide (up to 32:9).
      * Origin in world tile coords is (ext_origin_tile_x, ext_origin_tile_y).
      * Native 32x30 viewport starts at column (FQ_EXT_GRID_W - 32)/2 = 26, row 2. */
     int32_t      ext_origin_tile_x;
