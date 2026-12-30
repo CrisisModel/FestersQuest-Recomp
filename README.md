@@ -2,6 +2,8 @@
 
 A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Sunsoft, 1989) powered by [`RetroPortingToolKit/nesrecomp`](https://github.com/RetroPortingToolKit/nesrecomp) and ported to **Unreal Engine 5.9** with a **2.5D** renderer, a **Faithful 2D (No 3D Effects)** mode (supporting both Ultrawide and true 4:3), graphical filters, standalone **Steam Controller (2026)** native HID support (`SDL 3.4.22`), and NMI-locked turbo fire.
 
+![Fester's Quest 2.5D Ultrawide Gameplay](docs/screenshot-25d.jpg)
+
 > **Legal & Non-Commercial Notice**: `RetroPortingToolKit/nesrecomp` is licensed under the **PolyForm Noncommercial License 1.0.0**. This repository contains **zero** copyrighted ROM data, PRG code, CHR tiles, or audio—you must supply your own legally dumped `Fester's Quest (USA).nes` (iNES, MMC1/SLROM, 262,160 bytes) locally during setup.
 
 > **AI Disclosure**: Much of the source code, Unreal Engine 5.9 2.5D rendering layer, launcher application, build tooling, and documentation in this repository was generated and iterated on with the assistance of AI coding tools under human direction and testing. While features and builds have been tested locally, please review the code carefully and report any bugs or edge cases via Issues.
