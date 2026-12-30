@@ -1,0 +1,5 @@
+[game]
+name = "Fester's Quest"
+output_prefix = "festers_quest"
+cycle_accurate = true
+console = "nes"

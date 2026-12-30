@@ -1,0 +1,22 @@
+# License & Third-Party Notices
+
+## Non-Commercial License Notice
+
+This project depends on [`RetroPortingToolKit/nesrecomp`](https://github.com/RetroPortingToolKit/nesrecomp), which is licensed under the **PolyForm Noncommercial License 1.0.0** (<https://polyformproject.org/licenses/noncommercial/1.0.0>).
+
+Accordingly, this port and any builds produced with `nesrecomp` are **strictly non-commercial**. You may not use, distribute, or monetize this project or its builds for commercial purposes.
+
+## Copyright & Clean-Room Policy
+
+- *Fester's Quest* is copyright © 1989 Sunsoft (Sun Corporation of America) / The Addams Family.
+- This repository contains **zero** copyrighted ROM data, 6502 machine code, graphics (CHR), music, or extracted assets.
+- Users must supply their own legally dumped copy of `Fester's Quest (USA).nes` locally at build and runtime.
+
+## Third-Party Components (Fetched During Setup)
+
+1. **RetroPortingToolKit / nesrecomp** — PolyForm Noncommercial License 1.0.0  
+   <https://github.com/RetroPortingToolKit/nesrecomp>
+2. **Simple DirectMedia Layer (SDL 3.4.22)** — zlib License  
+   <https://github.com/libsdl-org/SDL>
+3. **Unreal Engine 5.9** — Epic Games Unreal Engine EULA  
+   <https://www.unrealengine.com/en-US/eula>

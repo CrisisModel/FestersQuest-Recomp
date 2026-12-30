@@ -1,0 +1,52 @@
+# ==============================================================================
+# Clean-Room Protection: NEVER commit copyrighted ROMs or extracted game assets
+# ==============================================================================
+*.nes
+*.fds
+*.chr
+*.prg
+*.sav
+
+# Third-party toolchains (fetched automatically by Setup Wizard / build script)
+third_party/
+
+# Recompiled generated C sources & build outputs (regenerated from user's ROM)
+recomp/generated/
+recomp/build/
+recomp/build_standalone/
+recomp/smoke_shots/
+
+# Packaged standalone builds & generated local launchers
+Packaged/
+Play_FestersQuest.bat
+Play_FestersQuest_DEV.bat
+build/
+out/
+
+# Unreal Engine 5 generated/compiled assets & caches
+# (Materials & Main.umap are regenerated deterministically via FQAssetGenerator)
+FestersQuestUE/Binaries/
+FestersQuestUE/Content/
+FestersQuestUE/DerivedDataCache/
+FestersQuestUE/Intermediate/
+FestersQuestUE/Saved/
+FestersQuestUE/.vs/
+FestersQuestUE/.idea/
+FestersQuestUE/*.sln
+FestersQuestUE/*.vsconfig
+FestersQuestUE/Plugins/*/Binaries/
+FestersQuestUE/Plugins/*/Intermediate/
+
+# Visual Studio / CMake / Python / OS
+.vs/
+*.user
+*.suo
+*.pdb
+*.log
+*.tmp
+__pycache__/
+*.pyc
+CMakeFiles/
+CMakeCache.txt
+Thumbs.db
+.DS_Store
