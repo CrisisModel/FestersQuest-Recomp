@@ -390,7 +390,7 @@ namespace FestersQuestSetup
 
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (_, e) => { if (e.Data != null) AppendLog(e.Data); };
-            proc.ErrorDataReceived += (_, e) => { if (e.Data != null) AppendLog("[ERR] " + e.Data); };
+            proc.ErrorDataReceived += (_, e) => { if (e.Data != null) AppendLog(e.Data); };
             proc.Exited += (_, __) =>
             {
                 int code = proc.ExitCode;
@@ -446,7 +446,9 @@ namespace FestersQuestSetup
 
             try
             {
-                // Standalone download support: clone repository automatically if workspace isn't cloned yet
+                // Standalone download support: clone repository automatically if workspace isn't cloned yet,
+                // or fast-forward pull updates if already cloned.
+                string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
                 if (!IsValidRepoDir(ws))
                 {
                     if (string.IsNullOrEmpty(_defaultRepoUrl))
@@ -454,7 +456,6 @@ namespace FestersQuestSetup
                         AppendLog("[ERR] Workspace does not contain tools\\build_and_package.ps1 and no default repository URL was embedded.");
                         return;
                     }
-                    string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
                     if (git == null)
                     {
                         AppendLog("[ERR] Git is required to clone the repository. Install Git for Windows (https://git-scm.com).");
@@ -471,6 +472,16 @@ namespace FestersQuestSetup
                         return;
                     }
                     ProgBar.Value = 8;
+                }
+                else if (git != null && Directory.Exists(Path.Combine(ws, ".git")))
+                {
+                    AppendLog("Checking for repository updates (git pull --ff-only)...");
+                    int pullCode = await RunProcessAsync(git, "pull --ff-only", ws);
+                    if (_cancelRequested) return;
+                    if (pullCode != 0)
+                    {
+                        AppendLog("Note: skipped auto-update (offline or local changes); continuing with local workspace.");
+                    }
                 }
 
                 string buildScript = Path.Combine(ws, "tools", "build_and_package.ps1");

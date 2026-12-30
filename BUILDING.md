@@ -64,8 +64,8 @@ git clone --recursive https://github.com/RetroPortingToolKit/nesrecomp.git third
 git -C third_party/nesrecomp checkout 992c30c236c00269000fcf604d7fc20fdee644ea
 git -C third_party/nesrecomp submodule update --init --recursive
 
-cmake -S third_party/nesrecomp -B third_party/nesrecomp/build -G "Visual Studio 17 2022" -A x64
-cmake --build third_party/nesrecomp/build --config Release --target NESRecomp --parallel
+cmake -S third_party/nesrecomp/recompiler -B third_party/nesrecomp/build/recompiler -G "Visual Studio 17 2022" -A x64
+cmake --build third_party/nesrecomp/build/recompiler --config Release --target NESRecomp --parallel
 ```
 
 ### 2. Fetch Official `SDL 3.4.22` Win64 SDK

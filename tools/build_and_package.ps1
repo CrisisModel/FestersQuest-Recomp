@@ -187,10 +187,12 @@ if ($RomHash -ne $ExpectedSha256 -or $RomInfo.Length -ne $ExpectedSize) {
 }
 
 # --- Step 3: Third-party toolchains (nesrecomp + SDL 3.4.22) ---
-$NesRecompDir = Join-Path $RepoRoot "third_party\nesrecomp"
-$NesRecompExe = Join-Path $NesRecompDir "build\recompiler\Release\NESRecomp.exe"
-$SdlRootDir   = Join-Path $RepoRoot "third_party\sdl3\SDL3-$SdlVersion"
-$SdlDllPath   = Join-Path $SdlRootDir "lib\x64\SDL3.dll"
+$NesRecompDir    = Join-Path $RepoRoot "third_party\nesrecomp"
+$NesRecompSrcDir = Join-Path $NesRecompDir "recompiler"
+$NesRecompBldDir = Join-Path $NesRecompDir "build\recompiler"
+$NesRecompExe    = Join-Path $NesRecompBldDir "Release\NESRecomp.exe"
+$SdlRootDir      = Join-Path $RepoRoot "third_party\sdl3\SDL3-$SdlVersion"
+$SdlDllPath      = Join-Path $SdlRootDir "lib\x64\SDL3.dll"
 
 if (-not $SkipDeps) {
     Write-Step "3/6: Fetching & Building Third-Party Toolchains (nesrecomp + SDL $SdlVersion)"
@@ -198,8 +200,9 @@ if (-not $SkipDeps) {
     $ThirdParty = Join-Path $RepoRoot "third_party"
     New-Item -ItemType Directory -Force -Path $ThirdParty | Out-Null
 
-    if (-not (Test-Path (Join-Path $NesRecompDir "CMakeLists.txt"))) {
+    if (-not (Test-Path (Join-Path $NesRecompSrcDir "CMakeLists.txt"))) {
         Write-Host "  Cloning RetroPortingToolKit/nesrecomp..."
+        if (Test-Path $NesRecompDir) { Remove-Item -Recurse -Force $NesRecompDir }
         Invoke-Checked $GitExe @("clone", "--recursive", $NesRecompUrl, $NesRecompDir)
         Invoke-Checked $GitExe @("-C", $NesRecompDir, "checkout", $NesRecompCommit)
         Invoke-Checked $GitExe @("-C", $NesRecompDir, "submodule", "update", "--init", "--recursive")
@@ -209,9 +212,8 @@ if (-not $SkipDeps) {
 
     if (-not (Test-Path $NesRecompExe)) {
         Write-Host "  Building NESRecomp host compiler..."
-        $NrBuild = Join-Path $NesRecompDir "build"
-        Invoke-Checked $CMakeExe @("-S", $NesRecompDir, "-B", $NrBuild, "-G", "Visual Studio 17 2022", "-A", "x64")
-        Invoke-Checked $CMakeExe @("--build", $NrBuild, "--config", "Release", "--target", "NESRecomp", "--parallel")
+        Invoke-Checked $CMakeExe @("-S", $NesRecompSrcDir, "-B", $NesRecompBldDir, "-G", "Visual Studio 17 2022", "-A", "x64")
+        Invoke-Checked $CMakeExe @("--build", $NesRecompBldDir, "--config", "Release", "--target", "NESRecomp", "--parallel")
     } else {
         Write-Host "  NESRecomp.exe already built: $NesRecompExe"
     }
