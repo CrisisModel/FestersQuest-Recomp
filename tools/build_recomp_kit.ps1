@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds the 100% clean-room FestersQuest-RecompKit.zip (ZERO ROM data) using portable Zig (zig cc / zig c++).
     Used by GitHub Actions to publish FestersQuest-RecompKit.zip so end users can statically recompile
@@ -8,6 +8,7 @@
 param(
     [string]$NesRecompRoot = "",
     [string]$ZigExe = "",
+    [string]$AndroidNdkRoot = "",
     [string]$OutZip = "",
     [string]$WorkDir = ""
 )
@@ -243,6 +244,135 @@ EXPORTS
     fq_get_frame_seconds
 "@
 Set-Content -Path (Join-Path $KitDir "FestersQuestCore.def") -Value $DefContent -Encoding ASCII
+
+# ------------------------------------------------------------------
+# 3b. Optional Android arm64-v8a clean-room runtime + minimal NDK sysroot
+#     (auto-enabled when Android NDK is available, e.g. on GitHub Actions!)
+# ------------------------------------------------------------------
+function Find-AndroidNdk([string]$Hint) {
+    $Candidates = New-Object System.Collections.Generic.List[string]
+    if ($Hint) { $Candidates.Add($Hint) }
+    foreach ($EnvVar in @($env:ANDROID_NDK_LATEST_HOME, $env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT, $env:NDKROOT, $env:NDK_ROOT)) {
+        if ($EnvVar) { $Candidates.Add($EnvVar) }
+    }
+    foreach ($SdkBase in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, "C:\Android\android-sdk", (Join-Path $env:LOCALAPPDATA "Android\Sdk"))) {
+        if ($SdkBase -and (Test-Path (Join-Path $SdkBase "ndk"))) {
+            $NdkDirs = Get-ChildItem -Path (Join-Path $SdkBase "ndk") -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+            foreach ($d in $NdkDirs) { $Candidates.Add($d.FullName) }
+        }
+    }
+    foreach ($Cand in $Candidates) {
+        if ($Cand -and (Test-Path (Join-Path $Cand "toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"))) {
+            return (Resolve-Path $Cand).Path
+        }
+    }
+    return $null
+}
+
+$NdkRoot = Find-AndroidNdk $AndroidNdkRoot
+if ($NdkRoot) {
+    Write-Host "3b/4: Building Android arm64-v8a clean-room runtime (NDK: $NdkRoot)..." -ForegroundColor Cyan
+    $NdkPrebuilt = Join-Path $NdkRoot "toolchains\llvm\prebuilt\windows-x86_64"
+    $NdkClang    = Join-Path $NdkPrebuilt "bin\clang.exe"
+    $NdkClangPP  = Join-Path $NdkPrebuilt "bin\clang++.exe"
+    $NdkAr       = Join-Path $NdkPrebuilt "bin\llvm-ar.exe"
+    $NdkSysroot  = Join-Path $NdkPrebuilt "sysroot"
+
+    $AndroidKitDir = Join-Path $KitDir "android_arm64"
+    $AndroidObjDir = Join-Path $WorkDir "obj_android_arm64"
+    $AndroidLibOut = Join-Path $AndroidKitDir "sysroot_lib"
+    $AndroidIncOut = Join-Path $AndroidKitDir "sysroot_inc"
+    if (Test-Path $AndroidObjDir) { Remove-Item -Recurse -Force $AndroidObjDir }
+    New-Item -ItemType Directory -Force -Path $AndroidKitDir, $AndroidObjDir, $AndroidLibOut, $AndroidIncOut | Out-Null
+
+    $AndroidTarget = "--target=aarch64-none-linux-android28"
+    $AndroidDefs = @(
+        "-DANDROID", "-D__ANDROID__", "-DNDEBUG",
+        "-DHAVE_UNISTD_H", "-DHAVE_STDARG_H",
+        "-DFQ_CORE_EXPORTS=1", "-DFestersQuestCore_EXPORTS",
+        "-DNESRECOMP_NATIVE_INTERVALS=1",
+        "-DNESRECOMP_DEBUG_RINGS=0", "-DNESRECOMP_DEBUG_TCP=0",
+        "-DNESRECOMP_PPU_HLE=1", "-DNESRECOMP_PPU_NATIVE=1", "-DNESRECOMP_NATIVE_WAIT_LOOPS=1",
+        "-DZ_PREFIX"
+    )
+
+    $AndroidObjs = New-Object System.Collections.Generic.List[string]
+    $AIdx = 0
+    foreach ($Src in $CSources) {
+        $AIdx++
+        $Obj = Join-Path $AndroidObjDir ("c_{0:D3}_{1}.o" -f $AIdx, [IO.Path]::GetFileNameWithoutExtension($Src))
+        & $NdkClang $AndroidTarget "--sysroot=$NdkSysroot" -std=c11 -fPIC -O2 -fvisibility=hidden -Wno-deprecated-declarations @AndroidDefs @CommonInc -c $Src -o $Obj
+        if ($LASTEXITCODE -ne 0) { throw "Android NDK clang failed on $Src (exit $LASTEXITCODE)" }
+        $AndroidObjs.Add($Obj)
+    }
+    foreach ($Src in $CppSources) {
+        $AIdx++
+        $Obj = Join-Path $AndroidObjDir ("cpp_{0:D3}_{1}.o" -f $AIdx, [IO.Path]::GetFileNameWithoutExtension($Src))
+        $CppStd = if ($Src -match 'recomp-diagnostics-core') { "-std=c++20" } else { "-std=c++17" }
+        & $NdkClangPP $AndroidTarget "--sysroot=$NdkSysroot" $CppStd -fPIC -O2 -fvisibility=hidden -Wno-deprecated-declarations @AndroidDefs @CommonInc -c $Src -o $Obj
+        if ($LASTEXITCODE -ne 0) { throw "Android NDK clang++ failed on $Src (exit $LASTEXITCODE)" }
+        $AndroidObjs.Add($Obj)
+    }
+
+    $AndroidArchive = Join-Path $AndroidKitDir "libfq_runtime.a"
+    & $NdkAr rcs $AndroidArchive @($AndroidObjs.ToArray())
+    if ($LASTEXITCODE -ne 0) { throw "Android llvm-ar failed (exit $LASTEXITCODE)" }
+    Write-Host "  Archived $($AndroidObjs.Count) Android arm64 objects -> libfq_runtime.a ($((Get-Item $AndroidArchive).Length) bytes)"
+
+    # Copy minimal Apache-2.0 Android NDK API-28 link stubs & static C++ runtime
+    $NdkArchLib = Join-Path $NdkSysroot "usr\lib\aarch64-linux-android"
+    $NdkApiLib  = Join-Path $NdkArchLib "28"
+    foreach ($f in @("crtbegin_so.o", "crtend_so.o", "libc.so", "libm.so", "libdl.so", "liblog.so")) {
+        $srcF = Join-Path $NdkApiLib $f
+        if (-not (Test-Path $srcF)) { throw "Missing NDK API-28 file: $srcF" }
+        Copy-Item -Force $srcF $AndroidLibOut
+    }
+    foreach ($f in @("libc++_static.a", "libc++abi.a")) {
+        $srcF = Join-Path $NdkArchLib $f
+        if (Test-Path $srcF) { Copy-Item -Force $srcF $AndroidLibOut }
+    }
+    $Builtins = Get-ChildItem -Path (Join-Path $NdkPrebuilt "lib\clang") -Recurse -Filter "libclang_rt.builtins-aarch64-android.a" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($Builtins) { Copy-Item -Force $Builtins.FullName (Join-Path $AndroidLibOut "libclang_rt.builtins-aarch64-android.a") }
+    $Unwind = Get-ChildItem -Path (Join-Path $NdkPrebuilt "lib\clang") -Recurse -Filter "libunwind.a" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'aarch64' } | Select-Object -First 1
+    if ($Unwind) { Copy-Item -Force $Unwind.FullName (Join-Path $AndroidLibOut "libunwind.a") }
+
+    # Copy minimal Bionic C headers (skip huge c++/, vulkan/, media/, GLES*/ trees)
+    $NdkUsrInc = Join-Path $NdkSysroot "usr\include"
+    $ExcludeDirs = @("c++", "vulkan", "vk_video", "GLES", "GLES2", "GLES3", "EGL", "KHR", "SLES", "OMXAL", "media", "camera", "aaudio", "amidi", "neuralnetworks", "jnigraphics")
+    Get-ChildItem -Path $NdkUsrInc -File -Filter "*.h" | Copy-Item -Destination $AndroidIncOut -Force
+    foreach ($Sub in @("aarch64-linux-android", "android", "asm-generic", "bits", "linux", "sys")) {
+        $SrcSub = Join-Path $NdkUsrInc $Sub
+        if (Test-Path $SrcSub) {
+            Copy-Item -Recurse -Force $SrcSub (Join-Path $AndroidIncOut $Sub)
+        }
+    }
+
+    # Linker version script: export ONLY the 14 fq_* C ABI symbols (hides zlib/C++ so zero collision with libUnreal.so!)
+    $MapContent = @"
+{
+  global:
+    fq_init_from_file;
+    fq_init_from_memory;
+    fq_reset;
+    fq_shutdown;
+    fq_step_frame;
+    fq_get_snapshot;
+    fq_pull_audio_pcm;
+    fq_set_no_flicker;
+    fq_get_no_flicker;
+    fq_set_expanded_ultrawide_culling;
+    fq_get_expanded_ultrawide_culling;
+    fq_get_chr_rom;
+    fq_get_prg_hash;
+    fq_get_frame_seconds;
+  local:
+    *;
+};
+"@
+    Set-Content -Path (Join-Path $AndroidKitDir "FestersQuestCore.map") -Value $MapContent -Encoding ASCII
+} else {
+    Write-Host "3b/4: Android NDK not detected — skipping optional android_arm64 runtime (Win64 RecompKit unaffected)." -ForegroundColor Yellow
+}
 
 # ------------------------------------------------------------------
 # 4. Package FestersQuest-RecompKit.zip

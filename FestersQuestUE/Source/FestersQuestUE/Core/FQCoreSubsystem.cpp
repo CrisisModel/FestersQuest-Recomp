@@ -1,10 +1,79 @@
 #include "Core/FQCoreSubsystem.h"
 #include "FestersQuestUE.h"
 #include "Engine/Texture2D.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Rendering/Texture2DResource.h"
 #include "TextureResource.h"
+
+#if PLATFORM_ANDROID && USE_ANDROID_JNI
+#include "Android/AndroidPlatformFile.h"
+#include "Android/AndroidJavaEnv.h"
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
+#endif
+
+#if FQ_CORE_DYNAMIC_LOAD && !PLATFORM_WINDOWS
+#include <dlfcn.h>
+#endif
+
+#if FQ_CORE_DYNAMIC_LOAD
+struct FFqDynamicApi
+{
+	int      (*init_from_file)(const char*, int) = nullptr;
+	int      (*init_from_memory)(const uint8_t*, size_t, int) = nullptr;
+	void     (*reset)(void) = nullptr;
+	void     (*shutdown)(void) = nullptr;
+	void     (*step_frame)(const FqInputState*) = nullptr;
+	void     (*get_snapshot)(FqFrameSnapshot*) = nullptr;
+	size_t   (*pull_audio_pcm)(int16_t*, size_t) = nullptr;
+	void     (*set_no_flicker)(int) = nullptr;
+	int      (*get_no_flicker)(void) = nullptr;
+	void     (*set_expanded_ultrawide_culling)(int) = nullptr;
+	int      (*get_expanded_ultrawide_culling)(void) = nullptr;
+	const uint8_t* (*get_chr_rom)(size_t*) = nullptr;
+	uint32_t (*get_prg_hash)(void) = nullptr;
+	double   (*get_frame_seconds)(void) = nullptr;
+#if FQ_DEV_BUILD
+	void     (*dev_set_noclip)(int) = nullptr;
+	int      (*dev_get_noclip)(void) = nullptr;
+	void     (*dev_set_god_mode)(int) = nullptr;
+	int      (*dev_get_god_mode)(void) = nullptr;
+#endif
+	bool bLoaded = false;
+};
+static FFqDynamicApi GDynApi;
+#define FQ_CALL(Name) (GDynApi.Name)
+#define FQ_HAS(Name)  (GDynApi.Name != nullptr)
+#else
+#define FQ_CALL(Name) (fq_##Name)
+#define FQ_HAS(Name)  (true)
+#endif
+
+#if PLATFORM_ANDROID && USE_ANDROID_JNI
+static bool LoadAndroidApkAssetBytes(const char* AssetName, TArray<uint8>& OutBytes)
+{
+	JNIEnv* Env = AndroidJavaEnv::GetJavaEnv();
+	if (!Env) return false;
+	jobject JavaMgr = IAndroidPlatformFile::GetPlatformPhysical().GetAssetManager();
+	if (!JavaMgr) return false;
+	AAssetManager* Mgr = AAssetManager_fromJava(Env, JavaMgr);
+	if (!Mgr) return false;
+	AAsset* Asset = AAssetManager_open(Mgr, AssetName, AASSET_MODE_BUFFER);
+	if (!Asset) return false;
+	const off_t Len = AAsset_getLength(Asset);
+	if (Len <= 0)
+	{
+		AAsset_close(Asset);
+		return false;
+	}
+	OutBytes.SetNumUninitialized(static_cast<int32>(Len));
+	const int ReadBytes = AAsset_read(Asset, OutBytes.GetData(), static_cast<size_t>(Len));
+	AAsset_close(Asset);
+	return ReadBytes == static_cast<int>(Len);
+}
+#endif
 
 static FORCEINLINE bool ColorsClose(uint32 A, uint32 B)
 {
@@ -126,24 +195,125 @@ void UFQCoreSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	LatestSnapshot = MakeUnique<FqFrameSnapshot>();
 	FMemory::Memzero(LatestSnapshot.Get(), sizeof(FqFrameSnapshot));
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	Settings.bShowTouchControls = true;
+#endif
 	LoadSettingsFromIni();
-	LoadRomAutoOrPath(Settings.RomPath);
+	if (EnsureCoreLibraryLoaded())
+	{
+		LoadRomAutoOrPath(Settings.RomPath);
+	}
+}
+
+bool UFQCoreSubsystem::EnsureCoreLibraryLoaded()
+{
+#if FQ_CORE_DYNAMIC_LOAD
+	if (GDynApi.bLoaded)
+	{
+		return true;
+	}
+
+	void* Handle = nullptr;
+#if !PLATFORM_WINDOWS
+	Handle = dlopen("libFestersQuestCore.so", RTLD_NOW);
+	if (!Handle)
+	{
+		const FString AltPath = FPaths::Combine(FPaths::ProjectDir(), TEXT("Binaries/Linux/libFestersQuestCore.so"));
+		Handle = dlopen(TCHAR_TO_UTF8(*AltPath), RTLD_NOW);
+	}
+	if (!Handle)
+	{
+		const char* Err = dlerror();
+		CoreErrorMessage = FString::Printf(
+			TEXT("Missing libFestersQuestCore.so — build this APK with FestersQuestSetup.exe (%s)"),
+			Err ? UTF8_TO_TCHAR(Err) : TEXT("not found"));
+		UE_LOG(LogFestersQuest, Error, TEXT("%s"), *CoreErrorMessage);
+		return false;
+	}
+	auto LoadSym = [Handle](const char* Sym) -> void* { return dlsym(Handle, Sym); };
+#else
+	Handle = FPlatformProcess::GetDllHandle(TEXT("FestersQuestCore.dll"));
+	if (!Handle)
+	{
+		CoreErrorMessage = TEXT("Missing FestersQuestCore.dll — run FestersQuestSetup.exe to compile it from your ROM.");
+		UE_LOG(LogFestersQuest, Error, TEXT("%s"), *CoreErrorMessage);
+		return false;
+	}
+	auto LoadSym = [Handle](const char* Sym) -> void* { return FPlatformProcess::GetDllExport(Handle, UTF8_TO_TCHAR(Sym)); };
+#endif
+
+	DynamicCoreHandle = Handle;
+	GDynApi.init_from_file                 = reinterpret_cast<decltype(GDynApi.init_from_file)>(LoadSym("fq_init_from_file"));
+	GDynApi.init_from_memory               = reinterpret_cast<decltype(GDynApi.init_from_memory)>(LoadSym("fq_init_from_memory"));
+	GDynApi.reset                          = reinterpret_cast<decltype(GDynApi.reset)>(LoadSym("fq_reset"));
+	GDynApi.shutdown                       = reinterpret_cast<decltype(GDynApi.shutdown)>(LoadSym("fq_shutdown"));
+	GDynApi.step_frame                     = reinterpret_cast<decltype(GDynApi.step_frame)>(LoadSym("fq_step_frame"));
+	GDynApi.get_snapshot                   = reinterpret_cast<decltype(GDynApi.get_snapshot)>(LoadSym("fq_get_snapshot"));
+	GDynApi.pull_audio_pcm                 = reinterpret_cast<decltype(GDynApi.pull_audio_pcm)>(LoadSym("fq_pull_audio_pcm"));
+	GDynApi.set_no_flicker                 = reinterpret_cast<decltype(GDynApi.set_no_flicker)>(LoadSym("fq_set_no_flicker"));
+	GDynApi.get_no_flicker                 = reinterpret_cast<decltype(GDynApi.get_no_flicker)>(LoadSym("fq_get_no_flicker"));
+	GDynApi.set_expanded_ultrawide_culling = reinterpret_cast<decltype(GDynApi.set_expanded_ultrawide_culling)>(LoadSym("fq_set_expanded_ultrawide_culling"));
+	GDynApi.get_expanded_ultrawide_culling = reinterpret_cast<decltype(GDynApi.get_expanded_ultrawide_culling)>(LoadSym("fq_get_expanded_ultrawide_culling"));
+	GDynApi.get_chr_rom                    = reinterpret_cast<decltype(GDynApi.get_chr_rom)>(LoadSym("fq_get_chr_rom"));
+	GDynApi.get_prg_hash                   = reinterpret_cast<decltype(GDynApi.get_prg_hash)>(LoadSym("fq_get_prg_hash"));
+	GDynApi.get_frame_seconds              = reinterpret_cast<decltype(GDynApi.get_frame_seconds)>(LoadSym("fq_get_frame_seconds"));
+#if FQ_DEV_BUILD
+	GDynApi.dev_set_noclip                 = reinterpret_cast<decltype(GDynApi.dev_set_noclip)>(LoadSym("fq_dev_set_noclip"));
+	GDynApi.dev_get_noclip                 = reinterpret_cast<decltype(GDynApi.dev_get_noclip)>(LoadSym("fq_dev_get_noclip"));
+	GDynApi.dev_set_god_mode               = reinterpret_cast<decltype(GDynApi.dev_set_god_mode)>(LoadSym("fq_dev_set_god_mode"));
+	GDynApi.dev_get_god_mode               = reinterpret_cast<decltype(GDynApi.dev_get_god_mode)>(LoadSym("fq_dev_get_god_mode"));
+#endif
+
+	const bool bAllOk = GDynApi.init_from_file && GDynApi.init_from_memory && GDynApi.reset &&
+		GDynApi.shutdown && GDynApi.step_frame && GDynApi.get_snapshot && GDynApi.pull_audio_pcm &&
+		GDynApi.set_no_flicker && GDynApi.get_no_flicker && GDynApi.set_expanded_ultrawide_culling &&
+		GDynApi.get_expanded_ultrawide_culling && GDynApi.get_chr_rom && GDynApi.get_prg_hash &&
+		GDynApi.get_frame_seconds;
+
+	if (!bAllOk)
+	{
+		CoreErrorMessage = TEXT("libFestersQuestCore.so is missing required ABI exports. Rebuild APK with FestersQuestSetup.exe.");
+		UE_LOG(LogFestersQuest, Error, TEXT("%s"), *CoreErrorMessage);
+		UnloadCoreLibrary();
+		return false;
+	}
+
+	GDynApi.bLoaded = true;
+	CoreErrorMessage.Empty();
+	UE_LOG(LogFestersQuest, Log, TEXT("Dynamically loaded FestersQuestCore library."));
+	return true;
+#else
+	return true;
+#endif
+}
+
+void UFQCoreSubsystem::UnloadCoreLibrary()
+{
+#if FQ_CORE_DYNAMIC_LOAD
+	if (DynamicCoreHandle)
+	{
+#if !PLATFORM_WINDOWS
+		dlclose(DynamicCoreHandle);
+#else
+		FPlatformProcess::FreeDllHandle(DynamicCoreHandle);
+#endif
+		DynamicCoreHandle = nullptr;
+	}
+	GDynApi = FFqDynamicApi{};
+#endif
 }
 
 FString UFQCoreSubsystem::ResolveSettingsPath() const
 {
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("fq_settings.ini"));
+#else
 	return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT("../fq_settings.ini")));
+#endif
 }
 
-void UFQCoreSubsystem::LoadSettingsFromIni()
+void UFQCoreSubsystem::ParseSettingsLines(const TArray<FString>& Lines)
 {
-	const FString IniPath = ResolveSettingsPath();
-	TArray<FString> Lines;
-	if (!FPaths::FileExists(IniPath) || !FFileHelper::LoadFileToStringArray(Lines, *IniPath))
-	{
-		return;
-	}
-
 	for (const FString& RawLine : Lines)
 	{
 		const FString Line = RawLine.TrimStartAndEnd();
@@ -200,11 +370,41 @@ void UFQCoreSubsystem::LoadSettingsFromIni()
 		{
 			Settings.bEnableHDHaptics = (FCString::Atoi(*Val) != 0);
 		}
+		else if (Key.Equals(TEXT("ShowTouchControls"), ESearchCase::IgnoreCase))
+		{
+			Settings.bShowTouchControls = (FCString::Atoi(*Val) != 0);
+		}
+	}
+}
+
+void UFQCoreSubsystem::LoadSettingsFromIni()
+{
+	const FString IniPath = ResolveSettingsPath();
+	TArray<FString> Lines;
+	if (FPaths::FileExists(IniPath) && FFileHelper::LoadFileToStringArray(Lines, *IniPath))
+	{
+		ParseSettingsLines(Lines);
+		UE_LOG(LogFestersQuest, Log, TEXT("Loaded settings from %s (Mode=%d Tilt=%.1f Filter=%d Aspect=%d Touch=%d)"),
+			*IniPath, static_cast<int32>(Settings.VisualMode), Settings.CameraTiltDegrees,
+			static_cast<int32>(Settings.FilterPreset), static_cast<int32>(Settings.AspectMode),
+			Settings.bShowTouchControls ? 1 : 0);
+		return;
 	}
 
-	UE_LOG(LogFestersQuest, Log, TEXT("Loaded settings from %s (Mode=%d Tilt=%.1f Filter=%d Aspect=%d)"),
-		*IniPath, static_cast<int32>(Settings.VisualMode), Settings.CameraTiltDegrees,
-		static_cast<int32>(Settings.FilterPreset), static_cast<int32>(Settings.AspectMode));
+#if PLATFORM_ANDROID && USE_ANDROID_JNI
+	// Fallback on first launch to pre-configured settings bundled by FestersQuestSetup.exe inside APK assets
+	TArray<uint8> AssetBytes;
+	if (LoadAndroidApkAssetBytes("fq_settings.ini", AssetBytes))
+	{
+		AssetBytes.Add(0);
+		const FString IniText = UTF8_TO_TCHAR(reinterpret_cast<const char*>(AssetBytes.GetData()));
+		IniText.ParseIntoArrayLines(Lines);
+		ParseSettingsLines(Lines);
+		UE_LOG(LogFestersQuest, Log, TEXT("Loaded bundled Android APK settings (Mode=%d Tilt=%.1f Touch=%d)"),
+			static_cast<int32>(Settings.VisualMode), Settings.CameraTiltDegrees,
+			Settings.bShowTouchControls ? 1 : 0);
+	}
+#endif
 }
 
 void UFQCoreSubsystem::SaveSettingsToIni() const
@@ -222,7 +422,8 @@ void UFQCoreSubsystem::SaveSettingsToIni() const
 		TEXT("TurboToggleB=%d\r\n")
 		TEXT("SuppressTurboInMenu=%d\r\n")
 		TEXT("EnableSteamControllerGyro=%d\r\n")
-		TEXT("EnableHDHaptics=%d\r\n"),
+		TEXT("EnableHDHaptics=%d\r\n")
+		TEXT("ShowTouchControls=%d\r\n"),
 		static_cast<int32>(Settings.VisualMode),
 		Settings.CameraTiltDegrees,
 		static_cast<int32>(Settings.FilterPreset),
@@ -233,7 +434,8 @@ void UFQCoreSubsystem::SaveSettingsToIni() const
 		Settings.bTurboToggleB ? 1 : 0,
 		Settings.bSuppressTurboInMenu ? 1 : 0,
 		Settings.bEnableSteamControllerGyro ? 1 : 0,
-		Settings.bEnableHDHaptics ? 1 : 0);
+		Settings.bEnableHDHaptics ? 1 : 0,
+		Settings.bShowTouchControls ? 1 : 0);
 
 	FFileHelper::SaveStringToFile(Content, *IniPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
@@ -242,9 +444,10 @@ void UFQCoreSubsystem::Deinitialize()
 {
 	if (bRomLoaded)
 	{
-		fq_shutdown();
+		FQ_CALL(shutdown)();
 		bRomLoaded = false;
 	}
+	UnloadCoreLibrary();
 	Super::Deinitialize();
 }
 
@@ -259,7 +462,11 @@ FString UFQCoreSubsystem::ResolveRomPath(const FString& ExplicitRomPath) const
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("../Fester's Quest (USA).nes")),
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("Fester's Quest (USA).nes")),
 		FPaths::Combine(FPaths::LaunchDir(), TEXT("Fester's Quest (USA).nes")),
-		FPaths::Combine(FPaths::ProjectDir(), TEXT("../FestersQuest.nes"))
+		FPaths::Combine(FPaths::ProjectDir(), TEXT("../FestersQuest.nes")),
+		FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Fester's Quest (USA).nes")),
+		FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("festers_quest.nes")),
+		FPaths::Combine(FPaths::ProjectPersistentDownloadDir(), TEXT("Fester's Quest (USA).nes")),
+		FPaths::Combine(FPaths::ProjectPersistentDownloadDir(), TEXT("festers_quest.nes"))
 	};
 
 	for (const FString& Cand : Candidates)
@@ -275,30 +482,67 @@ FString UFQCoreSubsystem::ResolveRomPath(const FString& ExplicitRomPath) const
 
 bool UFQCoreSubsystem::LoadRomAutoOrPath(const FString& ExplicitRomPath)
 {
-	const FString FoundPath = ResolveRomPath(ExplicitRomPath);
-	if (FoundPath.IsEmpty())
+	if (!EnsureCoreLibraryLoaded())
 	{
-		UE_LOG(LogFestersQuest, Warning, TEXT("No Fester's Quest (USA).nes ROM found. Place your legally dumped ROM next to the project or executable."));
 		return false;
 	}
 
-	FTCHARToUTF8 Utf8Path(*FoundPath);
-	if (!fq_init_from_file(Utf8Path.Get(), 48000))
+	bool bInitOk = false;
+	FString SourceLabel;
+
+	const FString FoundPath = ResolveRomPath(ExplicitRomPath);
+	if (!FoundPath.IsEmpty())
 	{
-		UE_LOG(LogFestersQuest, Error, TEXT("fq_init_from_file failed for %s"), *FoundPath);
+		FTCHARToUTF8 Utf8Path(*FoundPath);
+		if (FQ_CALL(init_from_file)(Utf8Path.Get(), 48000))
+		{
+			bInitOk = true;
+			SourceLabel = FoundPath;
+		}
+		else
+		{
+			UE_LOG(LogFestersQuest, Error, TEXT("fq_init_from_file failed for %s"), *FoundPath);
+		}
+	}
+
+#if PLATFORM_ANDROID && USE_ANDROID_JNI
+	if (!bInitOk)
+	{
+		TArray<uint8> RomBytes;
+		const char* AssetNames[] = { "festers_quest.nes", "Fester's Quest (USA).nes" };
+		for (const char* AssetName : AssetNames)
+		{
+			if (LoadAndroidApkAssetBytes(AssetName, RomBytes) && RomBytes.Num() > 16)
+			{
+				if (FQ_CALL(init_from_memory)(RomBytes.GetData(), static_cast<size_t>(RomBytes.Num()), 48000))
+				{
+					bInitOk = true;
+					SourceLabel = FString::Printf(TEXT("apk://assets/%s"), UTF8_TO_TCHAR(AssetName));
+					break;
+				}
+			}
+		}
+	}
+#endif
+
+	if (!bInitOk)
+	{
+		CoreErrorMessage = TEXT("No Fester's Quest (USA).nes ROM found. Build the game with FestersQuestSetup.exe.");
+		UE_LOG(LogFestersQuest, Warning, TEXT("%s"), *CoreErrorMessage);
 		return false;
 	}
 
 	bRomLoaded = true;
-	LoadedRomPath = FoundPath;
-	TargetFrameSec = fq_get_frame_seconds();
+	LoadedRomPath = SourceLabel;
+	CoreErrorMessage.Empty();
+	TargetFrameSec = FQ_CALL(get_frame_seconds)();
 	if (TargetFrameSec <= 0.005 || TargetFrameSec >= 0.1)
 	{
 		TargetFrameSec = 1.0 / 60.0988138974405;
 	}
 
-	fq_set_no_flicker(Settings.bFixSpriteFlicker ? 1 : 0);
-	fq_set_expanded_ultrawide_culling(Settings.bExpandedUltrawideCulling ? 1 : 0);
+	FQ_CALL(set_no_flicker)(Settings.bFixSpriteFlicker ? 1 : 0);
+	FQ_CALL(set_expanded_ultrawide_culling)(Settings.bExpandedUltrawideCulling ? 1 : 0);
 
 	AccumulatorSec = 0.0;
 	bAtlasDirty = true;
@@ -307,8 +551,8 @@ bool UFQCoreSubsystem::LoadRomAutoOrPath(const FString& ExplicitRomPath)
 
 	// Step 1 initial frame so snapshot and textures are valid immediately
 	FqInputState EmptyIn{};
-	fq_step_frame(&EmptyIn);
-	fq_get_snapshot(LatestSnapshot.Get());
+	FQ_CALL(step_frame)(&EmptyIn);
+	FQ_CALL(get_snapshot)(LatestSnapshot.Get());
 	bSnapshotValid = true;
 
 	EnsureTextures();
@@ -318,22 +562,22 @@ bool UFQCoreSubsystem::LoadRomAutoOrPath(const FString& ExplicitRomPath)
 	RebuildVanillaHudTexture();
 
 	UE_LOG(LogFestersQuest, Log, TEXT("Loaded Fester's Quest ROM: %s (PRG hash 0x%08X, NoFlicker=%d)"),
-		*LoadedRomPath, fq_get_prg_hash(), fq_get_no_flicker());
+		*LoadedRomPath, FQ_CALL(get_prg_hash)(), FQ_CALL(get_no_flicker)());
 	return true;
 }
 
 void UFQCoreSubsystem::HardReset()
 {
 	if (!bRomLoaded) return;
-	fq_reset();
+	FQ_CALL(reset)();
 	AccumulatorSec = 0.0;
 	bAtlasDirty = true;
 	AudioReadIdx.store(0, std::memory_order_relaxed);
 	AudioWriteIdx.store(0, std::memory_order_relaxed);
 
 	FqInputState EmptyIn{};
-	fq_step_frame(&EmptyIn);
-	fq_get_snapshot(LatestSnapshot.Get());
+	FQ_CALL(step_frame)(&EmptyIn);
+	FQ_CALL(get_snapshot)(LatestSnapshot.Get());
 	bSnapshotValid = true;
 	RebuildClassic2DTexture();
 	RebuildFaithful2DWideTexture();
@@ -356,8 +600,8 @@ void UFQCoreSubsystem::ApplySettings(const FFQSettings& NewSettings)
 
 	if (bRomLoaded)
 	{
-		fq_set_no_flicker(Settings.bFixSpriteFlicker ? 1 : 0);
-		fq_set_expanded_ultrawide_culling(Settings.bExpandedUltrawideCulling ? 1 : 0);
+		FQ_CALL(set_no_flicker)(Settings.bFixSpriteFlicker ? 1 : 0);
+		FQ_CALL(set_expanded_ultrawide_culling)(Settings.bExpandedUltrawideCulling ? 1 : 0);
 		if (bFilterChanged)
 		{
 			bAtlasDirty = true;
@@ -391,28 +635,28 @@ uint8 UFQCoreSubsystem::TurboRateToHz(EFQTurboRate Rate)
 #if FQ_DEV_BUILD
 void UFQCoreSubsystem::SetDevNoclip(bool bEnabled)
 {
-	if (bRomLoaded)
+	if (bRomLoaded && FQ_HAS(dev_set_noclip))
 	{
-		fq_dev_set_noclip(bEnabled ? 1 : 0);
+		FQ_CALL(dev_set_noclip)(bEnabled ? 1 : 0);
 	}
 }
 
 bool UFQCoreSubsystem::IsDevNoclipEnabled() const
 {
-	return bRomLoaded && (fq_dev_get_noclip() != 0);
+	return bRomLoaded && FQ_HAS(dev_get_noclip) && (FQ_CALL(dev_get_noclip)() != 0);
 }
 
 void UFQCoreSubsystem::SetDevGodMode(bool bEnabled)
 {
-	if (bRomLoaded)
+	if (bRomLoaded && FQ_HAS(dev_set_god_mode))
 	{
-		fq_dev_set_god_mode(bEnabled ? 1 : 0);
+		FQ_CALL(dev_set_god_mode)(bEnabled ? 1 : 0);
 	}
 }
 
 bool UFQCoreSubsystem::IsDevGodModeEnabled() const
 {
-	return bRomLoaded && (fq_dev_get_god_mode() != 0);
+	return bRomLoaded && FQ_HAS(dev_get_god_mode) && (FQ_CALL(dev_get_god_mode)() != 0);
 }
 #endif
 
@@ -447,10 +691,10 @@ int32 UFQCoreSubsystem::TickSimulation(float DeltaSeconds, uint8 RawButtons, uin
 	while (AccumulatorSec >= TargetFrameSec && Steps < 3)
 	{
 		AccumulatorSec -= TargetFrameSec;
-		fq_step_frame(&In);
+		FQ_CALL(step_frame)(&In);
 		++Steps;
 
-		const size_t GotAudio = fq_pull_audio_pcm(AudioTemp, UE_ARRAY_COUNT(AudioTemp));
+		const size_t GotAudio = FQ_CALL(pull_audio_pcm)(AudioTemp, UE_ARRAY_COUNT(AudioTemp));
 		if (GotAudio > 0)
 		{
 			PushAudioSamples(AudioTemp, static_cast<int32>(GotAudio));
@@ -459,7 +703,7 @@ int32 UFQCoreSubsystem::TickSimulation(float DeltaSeconds, uint8 RawButtons, uin
 
 	if (Steps > 0)
 	{
-		fq_get_snapshot(LatestSnapshot.Get());
+		FQ_CALL(get_snapshot)(LatestSnapshot.Get());
 		bSnapshotValid = true;
 		EnsureTextures();
 		RebuildClassic2DTexture();
@@ -613,7 +857,7 @@ void UFQCoreSubsystem::RebuildFaithful2DWideTexture()
 	if (!Faithful2DWideTexture || !bSnapshotValid) return;
 
 	size_t ChrSize = 0;
-	const uint8* ChrRom = fq_get_chr_rom(&ChrSize);
+	const uint8* ChrRom = FQ_CALL(get_chr_rom)(&ChrSize);
 	if (!ChrRom || ChrSize < 8192) return;
 
 	constexpr int32 WideW = FaithfulWideW;
@@ -791,7 +1035,7 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 	}
 
 	size_t ChrSize = 0;
-	const uint8* ChrRom = fq_get_chr_rom(&ChrSize);
+	const uint8* ChrRom = FQ_CALL(get_chr_rom)(&ChrSize);
 	if (!ChrRom || ChrSize < 8192) return;
 
 	FMemory::Memcpy(CachedChrBanks, LatestSnapshot->chr_bank_offsets, sizeof(CachedChrBanks));
@@ -888,7 +1132,7 @@ void UFQCoreSubsystem::RebuildMaskedFoliageAtlasTexture()
 	if (!MaskedFoliageAtlasTexture || !bSnapshotValid) return;
 
 	size_t ChrSize = 0;
-	const uint8* ChrRom = fq_get_chr_rom(&ChrSize);
+	const uint8* ChrRom = FQ_CALL(get_chr_rom)(&ChrSize);
 	if (!ChrRom || ChrSize < 8192) return;
 
 	// Store 512 tiles across 32x16 padded 16x16 cells (512x256) with 4px extruded alpha-aware border gutters.
@@ -1010,7 +1254,7 @@ void UFQCoreSubsystem::RebuildVanillaHudTexture()
 	if (!VanillaHudTexture || !bSnapshotValid) return;
 
 	size_t ChrSize = 0;
-	const uint8* ChrRom = fq_get_chr_rom(&ChrSize);
+	const uint8* ChrRom = FQ_CALL(get_chr_rom)(&ChrSize);
 	if (!ChrRom || ChrSize < 8192) return;
 
 	constexpr int32 HudW = 128;

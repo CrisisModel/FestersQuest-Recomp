@@ -24,6 +24,7 @@ public:
 
 private:
 	void PollKeyboardInput(uint8& InOutButtons, uint8& InOutTurboMask);
+	void PollNativeGamepadInput(uint8& InOutButtons, uint8& InOutTurboMask, bool& bOutToggleMenu, bool& bOutToggleVisualMode, bool& bOutCycleFilter, bool& bOutToggleTurboB);
 	void HandleShortcutKeys();
 	void ToggleSettingsMenu();
 	void ApplyUpdatedSettings(const FFQSettings& NewSettings);
@@ -38,6 +39,8 @@ private:
 	TSharedPtr<SFQOverlayWidget> OverlayWidget;
 
 	bool bSettingsMenuOpen = false;
+	bool bPrevNativeMenuCombo = false;
+	bool bNativeGamepadActive = false;
 	uint8 PrevMenuButtons = 0;
 	FString ActiveToast;
 	float ToastTimer = 0.0f;

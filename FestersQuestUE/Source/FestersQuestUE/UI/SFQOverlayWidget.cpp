@@ -1,22 +1,349 @@
 #include "UI/SFQOverlayWidget.h"
 #include "fq_core.h"
 #include "Engine/Texture2D.h"
+#include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+
+/**
+ * Lightweight multi-touch virtual NES gamepad overlay drawn in Slate.
+ * Supports smooth thumb sliding across the 8-way D-pad while simultaneously pressing
+ * B (Shoot), A (Use Item), TURBO, SELECT, or START with another finger.
+ */
+class SFQTouchPadWidget : public SLeafWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SFQTouchPadWidget) {}
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs) {}
+
+	void ClearTouches()
+	{
+		ActiveTouches.Empty();
+		bMouseDown = false;
+	}
+
+	void PollInput(uint8& OutButtons, uint8& OutTurboMask) const
+	{
+		OutButtons = 0;
+		OutTurboMask = 0;
+		if (CachedSize.X < 64.0f || CachedSize.Y < 64.0f || ActiveTouches.Num() == 0)
+		{
+			return;
+		}
+
+		const FLayout L = ComputeLayout(CachedSize);
+		for (const auto& Pair : ActiveTouches)
+		{
+			const FVector2D P = Pair.Value;
+
+			// 1. Virtual 8-way D-Pad (generous outer capture radius for smooth thumb sliding)
+			const FVector2D DVec = P - L.DpadCenter;
+			const float DDist = DVec.Size();
+			if (DDist <= L.DpadRadius * 1.45f && DDist >= L.DpadRadius * 0.16f)
+			{
+				const float Dead = L.DpadRadius * 0.24f;
+				if (DVec.X < -Dead) OutButtons |= FQ_BTN_LEFT;
+				if (DVec.X >  Dead) OutButtons |= FQ_BTN_RIGHT;
+				if (DVec.Y < -Dead) OutButtons |= FQ_BTN_UP;
+				if (DVec.Y >  Dead) OutButtons |= FQ_BTN_DOWN;
+			}
+
+			// 2. Action Buttons: B (Shoot), A (Item), Turbo B
+			if ((P - L.BtnBCenter).Size() <= L.ActionRadius * 1.25f)
+			{
+				OutButtons |= FQ_BTN_B;
+			}
+			if ((P - L.BtnACenter).Size() <= L.ActionRadius * 1.25f)
+			{
+				OutButtons |= FQ_BTN_A;
+			}
+			if ((P - L.BtnTurboCenter).Size() <= L.TurboRadius * 1.28f)
+			{
+				OutTurboMask |= FQ_BTN_B;
+			}
+
+			// 3. SELECT & START pills
+			if (L.SelectRect.IsInside(P))
+			{
+				OutButtons |= FQ_BTN_SELECT;
+			}
+			if (L.StartRect.IsInside(P))
+			{
+				OutButtons |= FQ_BTN_START;
+			}
+		}
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D::ZeroVector;
+	}
+
+	virtual FReply OnTouchStarted(const FGeometry& MyGeometry, const FPointerEvent& InTouchEvent) override
+	{
+		CachedSize = MyGeometry.GetLocalSize();
+		const FVector2D LocalPos = MyGeometry.AbsoluteToLocal(InTouchEvent.GetScreenSpacePosition());
+		if (!IsNearAnyControl(LocalPos))
+		{
+			return FReply::Unhandled();
+		}
+		ActiveTouches.Add(static_cast<int32>(InTouchEvent.GetPointerIndex()), LocalPos);
+		return FReply::Handled();
+	}
+
+	virtual FReply OnTouchMoved(const FGeometry& MyGeometry, const FPointerEvent& InTouchEvent) override
+	{
+		CachedSize = MyGeometry.GetLocalSize();
+		const int32 Idx = static_cast<int32>(InTouchEvent.GetPointerIndex());
+		if (ActiveTouches.Contains(Idx))
+		{
+			ActiveTouches[Idx] = MyGeometry.AbsoluteToLocal(InTouchEvent.GetScreenSpacePosition());
+			return FReply::Handled();
+		}
+		return FReply::Unhandled();
+	}
+
+	virtual FReply OnTouchEnded(const FGeometry& MyGeometry, const FPointerEvent& InTouchEvent) override
+	{
+		const int32 Idx = static_cast<int32>(InTouchEvent.GetPointerIndex());
+		if (ActiveTouches.Remove(Idx) > 0)
+		{
+			return FReply::Handled();
+		}
+		return FReply::Unhandled();
+	}
+
+	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		if (MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton)
+		{
+			return FReply::Unhandled();
+		}
+		CachedSize = MyGeometry.GetLocalSize();
+		const FVector2D LocalPos = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
+		if (!IsNearAnyControl(LocalPos))
+		{
+			return FReply::Unhandled();
+		}
+		bMouseDown = true;
+		ActiveTouches.Add(99, LocalPos);
+		return FReply::Handled().CaptureMouse(SharedThis(this));
+	}
+
+	virtual FReply OnMouseMove(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		if (bMouseDown)
+		{
+			CachedSize = MyGeometry.GetLocalSize();
+			ActiveTouches.Add(99, MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition()));
+			return FReply::Handled();
+		}
+		return FReply::Unhandled();
+	}
+
+	virtual FReply OnMouseButtonUp(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		if (bMouseDown && MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+		{
+			bMouseDown = false;
+			ActiveTouches.Remove(99);
+			return FReply::Handled().ReleaseMouseCapture();
+		}
+		return FReply::Unhandled();
+	}
+
+	virtual int32 OnPaint(
+		const FPaintArgs& Args,
+		const FGeometry& AllottedGeometry,
+		const FSlateRect& MyCullingRect,
+		FSlateWindowElementList& OutDrawElements,
+		int32 LayerId,
+		const FWidgetStyle& InWidgetStyle,
+		bool bParentEnabled) const override
+	{
+		CachedSize = AllottedGeometry.GetLocalSize();
+		if (CachedSize.X < 64.0f || CachedSize.Y < 64.0f)
+		{
+			return LayerId;
+		}
+
+		const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+		const FLayout L = ComputeLayout(CachedSize);
+
+		uint8 Buttons = 0;
+		uint8 Turbo = 0;
+		PollInput(Buttons, Turbo);
+
+		auto DrawBox = [&](const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Color)
+		{
+			FSlateDrawElement::MakeBox(
+				OutDrawElements,
+				LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(Size), FSlateLayoutTransform(FVector2f(Pos))),
+				WhiteBrush,
+				ESlateDrawEffect::None,
+				Color);
+		};
+
+		auto DrawLabel = [&](const FVector2D& Center, const FString& Text, int32 FontSize, const FLinearColor& Color)
+		{
+			const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", FontSize);
+			const FVector2D EstSize(Text.Len() * FontSize * 0.62f, FontSize * 1.25f);
+			FSlateDrawElement::MakeText(
+				OutDrawElements,
+				LayerId + 1,
+				AllottedGeometry.ToPaintGeometry(FVector2f(EstSize * 1.5f), FSlateLayoutTransform(FVector2f(Center - EstSize * 0.5f))),
+				FText::FromString(Text),
+				Font,
+				ESlateDrawEffect::None,
+				Color);
+		};
+
+		// 1. D-Pad Cross Arms
+		const float ArmW = L.DpadRadius * 0.66f;
+		const float ArmL = L.DpadRadius * 0.96f;
+		const FLinearColor PadBg(0.08f, 0.11f, 0.18f, 0.44f);
+		const FLinearColor PadHi(0.95f, 0.80f, 0.34f, 0.72f);
+
+		// Base cross backdrop
+		DrawBox(L.DpadCenter - FVector2D(ArmW * 0.5f, ArmL), FVector2D(ArmW, ArmL * 2.0f), PadBg);
+		DrawBox(L.DpadCenter - FVector2D(ArmL, ArmW * 0.5f), FVector2D(ArmL * 2.0f, ArmW), PadBg);
+
+		// Highlight active directional arms
+		const float SegL = ArmL * 0.62f;
+		DrawBox(L.DpadCenter + FVector2D(-ArmW * 0.44f, -ArmL), FVector2D(ArmW * 0.88f, SegL), (Buttons & FQ_BTN_UP) ? PadHi : FLinearColor(0.22f, 0.28f, 0.42f, 0.42f));
+		DrawBox(L.DpadCenter + FVector2D(-ArmW * 0.44f, ArmL - SegL), FVector2D(ArmW * 0.88f, SegL), (Buttons & FQ_BTN_DOWN) ? PadHi : FLinearColor(0.22f, 0.28f, 0.42f, 0.42f));
+		DrawBox(L.DpadCenter + FVector2D(-ArmL, -ArmW * 0.44f), FVector2D(SegL, ArmW * 0.88f), (Buttons & FQ_BTN_LEFT) ? PadHi : FLinearColor(0.22f, 0.28f, 0.42f, 0.42f));
+		DrawBox(L.DpadCenter + FVector2D(ArmL - SegL, -ArmW * 0.44f), FVector2D(SegL, ArmW * 0.88f), (Buttons & FQ_BTN_RIGHT) ? PadHi : FLinearColor(0.22f, 0.28f, 0.42f, 0.42f));
+
+		const int32 ArrowFont = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.032f), 11, 20);
+		DrawLabel(L.DpadCenter + FVector2D(0.0f, -ArmL * 0.68f), TEXT("^"), ArrowFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.85f));
+		DrawLabel(L.DpadCenter + FVector2D(0.0f,  ArmL * 0.68f), TEXT("v"), ArrowFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.85f));
+		DrawLabel(L.DpadCenter + FVector2D(-ArmL * 0.68f, 0.0f), TEXT("<"), ArrowFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.85f));
+		DrawLabel(L.DpadCenter + FVector2D( ArmL * 0.68f, 0.0f), TEXT(">"), ArrowFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.85f));
+
+		// 2. Action Buttons (B = Fire, A = Item, TURBO = Hold-to-Turbo Fire)
+		auto DrawActionPad = [&](const FVector2D& Center, float Radius, const FString& Label, const FLinearColor& IdleCol, const FLinearColor& ActiveCol, bool bActive, int32 FontSz)
+		{
+			const FVector2D BoxSz(Radius * 1.92f, Radius * 1.92f);
+			DrawBox(Center - BoxSz * 0.5f, BoxSz, FLinearColor(0.04f, 0.06f, 0.11f, 0.50f));
+			const FVector2D InnerSz = BoxSz * 0.86f;
+			DrawBox(Center - InnerSz * 0.5f, InnerSz, bActive ? ActiveCol : IdleCol);
+			DrawLabel(Center, Label, FontSz, FLinearColor(1.0f, 1.0f, 1.0f, 0.92f));
+		};
+
+		const int32 ActionFont = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.036f), 12, 22);
+		const int32 SmallFont  = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.024f), 9, 14);
+
+		DrawActionPad(
+			L.BtnBCenter, L.ActionRadius, TEXT("B"),
+			FLinearColor(0.68f, 0.18f, 0.20f, 0.52f),
+			FLinearColor(0.94f, 0.30f, 0.28f, 0.85f),
+			(Buttons & FQ_BTN_B) != 0, ActionFont);
+
+		DrawActionPad(
+			L.BtnACenter, L.ActionRadius, TEXT("A"),
+			FLinearColor(0.70f, 0.52f, 0.14f, 0.52f),
+			FLinearColor(0.98f, 0.78f, 0.26f, 0.85f),
+			(Buttons & FQ_BTN_A) != 0, ActionFont);
+
+		DrawActionPad(
+			L.BtnTurboCenter, L.TurboRadius, TEXT("TRB"),
+			FLinearColor(0.14f, 0.52f, 0.44f, 0.52f),
+			FLinearColor(0.24f, 0.86f, 0.66f, 0.85f),
+			(Turbo & FQ_BTN_B) != 0, SmallFont);
+
+		// 3. SELECT & START pills (bottom center)
+		auto DrawPill = [&](const FBox2D& Rect, const FString& Label, bool bActive)
+		{
+			DrawBox(Rect.Min, Rect.GetSize(), bActive ? FLinearColor(0.32f, 0.62f, 0.96f, 0.80f) : FLinearColor(0.10f, 0.14f, 0.24f, 0.54f));
+			DrawLabel(Rect.GetCenter(), Label, SmallFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.90f));
+		};
+
+		DrawPill(L.SelectRect, TEXT("SELECT"), (Buttons & FQ_BTN_SELECT) != 0);
+		DrawPill(L.StartRect,  TEXT("START"),  (Buttons & FQ_BTN_START) != 0);
+
+		return LayerId + 2;
+	}
+
+private:
+	struct FLayout
+	{
+		float Unit = 600.0f;
+		FVector2D DpadCenter;
+		float DpadRadius = 90.0f;
+		FVector2D BtnBCenter;
+		FVector2D BtnACenter;
+		FVector2D BtnTurboCenter;
+		float ActionRadius = 46.0f;
+		float TurboRadius = 34.0f;
+		FBox2D SelectRect;
+		FBox2D StartRect;
+	};
+
+	static FLayout ComputeLayout(const FVector2D& Size)
+	{
+		FLayout L;
+		L.Unit = FMath::Clamp(FMath::Min(Size.X, Size.Y), 360.0f, 1080.0f);
+		const float MarginX = FMath::Max(Size.X * 0.045f, 28.0f);
+		const float MarginY = FMath::Max(Size.Y * 0.065f, 28.0f);
+
+		L.DpadRadius = L.Unit * 0.155f;
+		L.DpadCenter = FVector2D(MarginX + L.DpadRadius * 1.15f, Size.Y - MarginY - L.DpadRadius * 1.05f);
+
+		L.ActionRadius = L.Unit * 0.082f;
+		L.TurboRadius  = L.Unit * 0.062f;
+
+		L.BtnACenter = FVector2D(Size.X - MarginX - L.ActionRadius * 1.05f, Size.Y - MarginY - L.ActionRadius * 1.45f);
+		L.BtnBCenter = FVector2D(L.BtnACenter.X - L.ActionRadius * 2.30f,   Size.Y - MarginY - L.ActionRadius * 0.95f);
+		L.BtnTurboCenter = FVector2D((L.BtnBCenter.X + L.BtnACenter.X) * 0.5f, L.BtnACenter.Y - L.ActionRadius * 2.15f);
+
+		const float PillW = L.Unit * 0.145f;
+		const float PillH = L.Unit * 0.062f;
+		const float PillY = Size.Y - MarginY * 0.65f - PillH;
+		const float Gap   = L.Unit * 0.035f;
+		const float MidX  = Size.X * 0.5f;
+
+		L.SelectRect = FBox2D(FVector2D(MidX - Gap * 0.5f - PillW, PillY), FVector2D(MidX - Gap * 0.5f, PillY + PillH));
+		L.StartRect  = FBox2D(FVector2D(MidX + Gap * 0.5f, PillY),         FVector2D(MidX + Gap * 0.5f + PillW, PillY + PillH));
+		return L;
+	}
+
+	bool IsNearAnyControl(const FVector2D& P) const
+	{
+		if (CachedSize.X < 64.0f || CachedSize.Y < 64.0f) return false;
+		const FLayout L = ComputeLayout(CachedSize);
+		if ((P - L.DpadCenter).Size() <= L.DpadRadius * 1.45f) return true;
+		if ((P - L.BtnBCenter).Size() <= L.ActionRadius * 1.25f) return true;
+		if ((P - L.BtnACenter).Size() <= L.ActionRadius * 1.25f) return true;
+		if ((P - L.BtnTurboCenter).Size() <= L.TurboRadius * 1.28f) return true;
+		if (L.SelectRect.IsInside(P) || L.StartRect.IsInside(P)) return true;
+		return false;
+	}
+
+	mutable FVector2D CachedSize = FVector2D::ZeroVector;
+	TMap<int32, FVector2D> ActiveTouches;
+	bool bMouseDown = false;
+};
 
 void SFQOverlayWidget::Construct(const FArguments& InArgs)
 {
 	OnSettingsChanged = InArgs._OnSettingsChanged;
 	OnHardReset       = InArgs._OnHardReset;
 	OnCloseMenu       = InArgs._OnCloseMenu;
+	OnToggleMenu      = InArgs._OnToggleMenu;
 
 	auto MakeRow = [this](int32 RowIdx, const FString& Label, TSharedRef<SWidget> Control) -> TSharedRef<SWidget>
 	{
@@ -65,37 +392,102 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 			})
 		]
 
-		// 2. Subtle Top-Right Live Toast / Shortcut Hint
+		// 2. Subtle Top-Right Live Toast + Compact Menu Tap Button (when touch controls are enabled or on Android)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Top)
-		.Padding(24.0f, 20.0f)
+		.Padding(20.0f, 16.0f)
 		[
-			SNew(SBorder)
-			.Visibility_Lambda([this]() { return ToastText.IsEmpty() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
-			.BorderBackgroundColor(FLinearColor(0.05f, 0.06f, 0.12f, 0.78f))
-			.Padding(FMargin(12.0f, 6.0f))
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(0.0f, 0.0f, 10.0f, 0.0f)
 			[
-				SNew(STextBlock)
-				.Text_Lambda([this]() { return FText::FromString(ToastText); })
-				.ColorAndOpacity(FLinearColor(0.82f, 0.92f, 1.0f))
+				SNew(SBorder)
+				.Visibility_Lambda([this]() { return ToastText.IsEmpty() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+				.BorderBackgroundColor(FLinearColor(0.05f, 0.06f, 0.12f, 0.78f))
+				.Padding(FMargin(12.0f, 6.0f))
+				[
+					SNew(STextBlock)
+					.Text_Lambda([this]() { return FText::FromString(ToastText); })
+					.ColorAndOpacity(FLinearColor(0.82f, 0.92f, 1.0f))
+				]
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.Visibility_Lambda([this]()
+				{
+#if PLATFORM_ANDROID || PLATFORM_IOS
+					return bShowMenu ? EVisibility::Collapsed : EVisibility::Visible;
+#else
+					return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+#endif
+				})
+				.ButtonColorAndOpacity(FLinearColor(0.10f, 0.14f, 0.24f, 0.65f))
+				.OnClicked_Lambda([this]()
+				{
+					OnToggleMenu.ExecuteIfBound();
+					return FReply::Handled();
+				})
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("MENU")))
+					.ColorAndOpacity(FLinearColor(0.96f, 0.88f, 0.50f))
+				]
 			]
 		]
 
-		// 3. Full Interactive Settings Overlay (F1 / Esc / Guide)
+		// 2b. Missing Core / ROM Error Banner (e.g., if Clean-Room Base APK was sideloaded directly)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
 		[
 			SNew(SBorder)
+			.Visibility_Lambda([this]() { return (!ErrorMessage.IsEmpty() && !bShowMenu) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+			.BorderBackgroundColor(FLinearColor(0.18f, 0.05f, 0.06f, 0.94f))
+			.Padding(FMargin(24.0f, 18.0f))
+			[
+				SNew(STextBlock)
+				.Text_Lambda([this]() { return FText::FromString(ErrorMessage); })
+				.ColorAndOpacity(FLinearColor(1.0f, 0.84f, 0.84f))
+			]
+		]
+
+		// 2c. Toggleable Multi-Touch On-Screen NES Gamepad Overlay
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Fill)
+		.VAlign(VAlign_Fill)
+		[
+			SAssignNew(TouchPadWidget, SFQTouchPadWidget)
+			.Visibility_Lambda([this]()
+			{
+				return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+		]
+
+		// 3. Full Interactive Settings Overlay (F1 / Esc / Guide / Menu Tap)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		.Padding(FMargin(16.0f, 16.0f))
+		[
+			SNew(SBorder)
 			.Visibility_Lambda([this]() { return bShowMenu ? EVisibility::Visible : EVisibility::Collapsed; })
 			.BorderBackgroundColor(FLinearColor(0.04f, 0.05f, 0.09f, 0.94f))
-			.Padding(FMargin(28.0f, 22.0f))
+			.Padding(FMargin(24.0f, 18.0f))
 			[
 				SNew(SBox)
-				.MinDesiredWidth(560.0f)
+				.MinDesiredWidth(540.0f)
+				.MaxDesiredHeight(620.0f)
 				[
-					SNew(SVerticalBox)
+					SNew(SScrollBox)
+					+ SScrollBox::Slot()
+					[
+						SNew(SVerticalBox)
 
 					+ SVerticalBox::Slot()
 					.AutoHeight()
@@ -211,6 +603,15 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bEnableHDHaptics); }) ])
 					]
 
+					// Row 10: On-Screen Touch Controls
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						MakeRow(10, TEXT("On-Screen Touch Controls"),
+							SNew(SButton)
+							.OnClicked_Lambda([this]() { SelectedRow = 10; ActivateRow(10, 1); return FReply::Handled(); })
+							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bShowTouchControls); }) ])
+					]
+
 					// Live Controller & Controls Readout
 					+ SVerticalBox::Slot()
 					.AutoHeight()
@@ -232,7 +633,7 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 						.ColorAndOpacity(FLinearColor(0.75f, 0.78f, 0.86f))
 					]
 
-					// Row 10 & 11: Footer Action Buttons
+					// Row 11 & 12: Footer Action Buttons
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					.Padding(0.0f, 6.0f, 0.0f, 0.0f)
@@ -241,23 +642,24 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 12.0f, 0.0f)
 						[
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 10; ActivateRow(10, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 11; ActivateRow(11, 1); return FReply::Handled(); })
 							[
 								SNew(STextBlock)
-								.Text_Lambda([this]() { return GetRowLabelText(10, TEXT("Resume Game")); })
-								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(10); })
+								.Text_Lambda([this]() { return GetRowLabelText(11, TEXT("Resume Game")); })
+								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(11); })
 							]
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 11; ActivateRow(11, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 12; ActivateRow(12, 1); return FReply::Handled(); })
 							[
 								SNew(STextBlock)
-								.Text_Lambda([this]() { return GetRowLabelText(11, TEXT("Hard Reset Run (Ctrl+R)")); })
-								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(11); })
+								.Text_Lambda([this]() { return GetRowLabelText(12, TEXT("Hard Reset Run (Ctrl+R)")); })
+								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(12); })
 							]
 						]
+					]
 					]
 				]
 			]
@@ -272,17 +674,36 @@ void SFQOverlayWidget::UpdateLiveStatus(
 	bool bInShowSettingsMenu,
 	const FString& InControllerStatus,
 	const FString& InToastText,
-	UTexture2D* InVanillaHudTexture)
+	UTexture2D* InVanillaHudTexture,
+	const FString& InErrorMessage)
 {
+	if ((bInShowSettingsMenu && !bShowMenu) || (!InSettings.bShowTouchControls && CachedSettings.bShowTouchControls))
+	{
+		if (TouchPadWidget.IsValid())
+		{
+			TouchPadWidget->ClearTouches();
+		}
+	}
 	CachedSettings = InSettings;
 	HealthPips = InHealthPips;
 	GameMode = InGameMode;
 	bShowMenu = bInShowSettingsMenu;
 	ControllerStatus = InControllerStatus;
 	ToastText = InToastText;
+	ErrorMessage = InErrorMessage;
 	if (InVanillaHudTexture && VanillaHudBrush.GetResourceObject() != InVanillaHudTexture)
 	{
 		VanillaHudBrush.SetResourceObject(InVanillaHudTexture);
+	}
+}
+
+void SFQOverlayWidget::PollTouchInput(uint8& OutButtons, uint8& OutTurboMask) const
+{
+	OutButtons = 0;
+	OutTurboMask = 0;
+	if (!bShowMenu && CachedSettings.bShowTouchControls && TouchPadWidget.IsValid())
+	{
+		TouchPadWidget->PollInput(OutButtons, OutTurboMask);
 	}
 }
 
@@ -314,7 +735,7 @@ void SFQOverlayWidget::NavigateMenu(int32 DeltaRow, int32 DeltaAdjust, bool bAct
 	if (DeltaAdjust != 0 || bActivate)
 	{
 		const int32 Step = (DeltaAdjust != 0) ? DeltaAdjust : 1;
-		if (bActivate || SelectedRow < 10)
+		if (bActivate || SelectedRow < 11)
 		{
 			ActivateRow(SelectedRow, Step);
 		}
@@ -372,9 +793,13 @@ void SFQOverlayWidget::ActivateRow(int32 RowIndex, int32 DeltaAdjust)
 		NotifyChanged();
 		break;
 	case 10:
-		OnCloseMenu.ExecuteIfBound();
+		CachedSettings.bShowTouchControls = !CachedSettings.bShowTouchControls;
+		NotifyChanged();
 		break;
 	case 11:
+		OnCloseMenu.ExecuteIfBound();
+		break;
+	case 12:
 		OnHardReset.ExecuteIfBound();
 		break;
 	default:

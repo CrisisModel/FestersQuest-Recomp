@@ -41,6 +41,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FestersQuest")
 	FString GetLoadedRomPath() const { return LoadedRomPath; }
 
+	UFUNCTION(BlueprintPure, Category = "FestersQuest")
+	FString GetCoreErrorMessage() const { return CoreErrorMessage; }
+
 	/** Advance simulation using fixed NTSC timestep; returns number of NES frames stepped. */
 	int32 TickSimulation(float DeltaSeconds, uint8 RawButtons, uint8 TurboHoldMask, bool bPausedOverlay);
 
@@ -81,8 +84,11 @@ public:
 #endif
 
 private:
+	bool EnsureCoreLibraryLoaded();
+	void UnloadCoreLibrary();
 	FString ResolveRomPath(const FString& ExplicitRomPath) const;
 	FString ResolveSettingsPath() const;
+	void ParseSettingsLines(const TArray<FString>& Lines);
 	void LoadSettingsFromIni();
 	void SaveSettingsToIni() const;
 	void EnsureTextures();
@@ -111,6 +117,8 @@ private:
 	FFQSettings Settings;
 	bool bRomLoaded = false;
 	FString LoadedRomPath;
+	FString CoreErrorMessage;
+	void* DynamicCoreHandle = nullptr;
 
 	double AccumulatorSec = 0.0;
 	double TargetFrameSec = 1.0 / 60.0988138974405;

@@ -54,6 +54,7 @@ public class FestersQuestUE : ModuleRules
 			PublicAdditionalLibraries.Add(FqLib);
 			PublicDelayLoadDLLs.Add("FestersQuestCore.dll");
 			RuntimeDependencies.Add("$(BinaryOutputDir)/FestersQuestCore.dll", FqDll);
+			PublicDefinitions.Add("FQ_CORE_DYNAMIC_LOAD=0");
 
 			// 2. Official SDL 3.4.22 Win64 SDK for standalone Steam Controller (2026) native HID
 			string SdlRoot   = Path.Combine(RepoRoot, "third_party", "sdl3", "SDL3-3.4.22");
@@ -65,8 +66,17 @@ public class FestersQuestUE : ModuleRules
 			RuntimeDependencies.Add("$(BinaryOutputDir)/SDL3.dll", Path.Combine(SdlLibDir, "SDL3.dll"));
 			PublicDefinitions.Add("FQ_WITH_SDL3=1");
 		}
+		else if (Target.Platform == UnrealTargetPlatform.Android)
+		{
+			// Clean-room Android Base APK loads libFestersQuestCore.so dynamically via dlopen at runtime
+			// (injected and signed locally by FestersQuestSetup.exe from the user's ROM).
+			PublicDefinitions.Add("FQ_CORE_DYNAMIC_LOAD=1");
+			PublicDefinitions.Add("FQ_WITH_SDL3=0");
+			PublicSystemLibraries.Add("android");
+		}
 		else
 		{
+			PublicDefinitions.Add("FQ_CORE_DYNAMIC_LOAD=1");
 			PublicDefinitions.Add("FQ_WITH_SDL3=0");
 		}
 	}

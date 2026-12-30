@@ -21,6 +21,12 @@ A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Su
    - Uses a temporary portable Zig C compiler (cleaned up automatically after install) to run `NESRecomp.exe` on your ROM and compile native `FestersQuestCore.dll` locally in ~25 seconds.
    - Switches straight to the **Play & Pre-Launch Settings** launcher where you can adjust 2.5D/Faithful 2D visuals, tilt angle, filters, ultrawide aspect, turbo fire, and controller options before hitting **PLAY**.
 
+### Android APK Builder (Zero Android SDK / Java Required!)
+1. Open **`FestersQuestSetup.exe`** and switch to **`📱 Build Android APK`** (or click **Build Android APK...** from the Play view).
+2. Select your legally dumped **`Fester's Quest (USA).nes`** ROM and choose whether **On-Screen Touch Controls** start enabled by default (toggleable anytime in-game; Bluetooth/USB/handheld gamepads always work).
+3. Click **`📱 Build Android APK`** — Setup automatically cross-compiles `libFestersQuestCore.so` (`arm64-v8a`, 16 KB page-aligned), bundles your ROM and initial settings into the clean-room Android base APK, and signs it locally using APK Signature Scheme v2.
+4. Copy the resulting **`FestersQuest25D-arm64.apk`** to your Android phone or gaming handheld (Retroid, Odin, etc.) and tap it to install.
+
 *(Developers who want to compile UE 5.9 from source can switch the launcher to **Build From Source** or see **[BUILDING.md](BUILDING.md)**.)*
 
 ---
@@ -85,8 +91,11 @@ A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Su
 ├── launcher/FestersQuestSetup/   # Native C# WPF Launcher & Setup Wizard (.NET Framework 4.8 -> single .exe)
 ├── Setup_FestersQuest.bat        # One-click script launcher for the WPF Setup Wizard
 ├── tools/
-│   ├── SetupWizard.ps1           # Scripted WPF Setup App fallback
-│   └── build_and_package.ps1     # Automated CLI builder & packager
+│   ├── SetupWizard.ps1              # Scripted WPF Setup App fallback
+│   ├── build_and_package.ps1        # Automated Windows CLI builder & packager
+│   ├── build_recomp_kit.ps1         # Clean-room Win64 + Android arm64 RecompKit builder
+│   ├── package_runtime_release.ps1  # Clean-room Windows runtime zip packager
+│   └── package_android_base.ps1     # Clean-room Android Base APK packager
 ├── recomp/
 │   ├── CMakeLists.txt            # Builds FestersQuestCore.dll (+ optional Dev DLL)
 │   ├── game.toml                 # nesrecomp game configuration

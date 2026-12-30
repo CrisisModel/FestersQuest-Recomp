@@ -18,6 +18,7 @@ namespace FestersQuestSetup
         public bool SuppressTurboInMenu { get; set; } = true;
         public bool EnableSteamControllerGyro { get; set; } = false;
         public bool EnableHDHaptics { get; set; } = true;
+        public bool ShowTouchControls { get; set; } = false;
 
         public static GameSettings Load(string iniPath)
         {
@@ -77,12 +78,34 @@ namespace FestersQuestSetup
                         case "enablehdhaptics":
                             if (int.TryParse(val, out int hp)) s.EnableHDHaptics = hp != 0;
                             break;
+                        case "showtouchcontrols":
+                            if (int.TryParse(val, out int tc)) s.ShowTouchControls = tc != 0;
+                            break;
                     }
                 }
             }
             catch { }
 
             return s;
+        }
+
+        public string SerializeIni()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("[FestersQuest]");
+            sb.AppendLine($"VisualMode={VisualMode}");
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "CameraTiltDegrees={0:0.0}", CameraTiltDegrees));
+            sb.AppendLine($"FilterPreset={FilterPreset}");
+            sb.AppendLine($"AspectMode={AspectMode}");
+            sb.AppendLine($"FixSpriteFlicker={(FixSpriteFlicker ? 1 : 0)}");
+            sb.AppendLine($"ExpandedUltrawideCulling={(ExpandedUltrawideCulling ? 1 : 0)}");
+            sb.AppendLine($"TurboRate={TurboRate}");
+            sb.AppendLine($"TurboToggleB={(TurboToggleB ? 1 : 0)}");
+            sb.AppendLine($"SuppressTurboInMenu={(SuppressTurboInMenu ? 1 : 0)}");
+            sb.AppendLine($"EnableSteamControllerGyro={(EnableSteamControllerGyro ? 1 : 0)}");
+            sb.AppendLine($"EnableHDHaptics={(EnableHDHaptics ? 1 : 0)}");
+            sb.AppendLine($"ShowTouchControls={(ShowTouchControls ? 1 : 0)}");
+            return sb.ToString();
         }
 
         public void Save(string iniPath)
@@ -92,22 +115,7 @@ namespace FestersQuestSetup
             {
                 string dir = Path.GetDirectoryName(iniPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-                var sb = new StringBuilder();
-                sb.AppendLine("[FestersQuest]");
-                sb.AppendLine($"VisualMode={VisualMode}");
-                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "CameraTiltDegrees={0:0.0}", CameraTiltDegrees));
-                sb.AppendLine($"FilterPreset={FilterPreset}");
-                sb.AppendLine($"AspectMode={AspectMode}");
-                sb.AppendLine($"FixSpriteFlicker={(FixSpriteFlicker ? 1 : 0)}");
-                sb.AppendLine($"ExpandedUltrawideCulling={(ExpandedUltrawideCulling ? 1 : 0)}");
-                sb.AppendLine($"TurboRate={TurboRate}");
-                sb.AppendLine($"TurboToggleB={(TurboToggleB ? 1 : 0)}");
-                sb.AppendLine($"SuppressTurboInMenu={(SuppressTurboInMenu ? 1 : 0)}");
-                sb.AppendLine($"EnableSteamControllerGyro={(EnableSteamControllerGyro ? 1 : 0)}");
-                sb.AppendLine($"EnableHDHaptics={(EnableHDHaptics ? 1 : 0)}");
-
-                File.WriteAllText(iniPath, sb.ToString(), new UTF8Encoding(false));
+                File.WriteAllText(iniPath, SerializeIni(), new UTF8Encoding(false));
             }
             catch { }
         }

@@ -87,6 +87,10 @@ struct FFQSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls")
 	bool bEnableHDHaptics = true;
 
+	/** Shows toggleable on-screen touch gamepad controls (ON by default on Android/mobile, OFF on desktop). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls")
+	bool bShowTouchControls = false;
+
 	/** Optional user-supplied path to Fester's Quest (USA).nes (auto-detected if empty). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ROM")
 	FString RomPath;

@@ -10,10 +10,14 @@ class UTexture2D;
 DECLARE_DELEGATE_OneParam(FFQOnSettingsChanged, const FFQSettings&);
 DECLARE_DELEGATE(FFQOnHardReset);
 DECLARE_DELEGATE(FFQOnCloseMenu);
+DECLARE_DELEGATE(FFQOnToggleMenu);
+
+class SFQTouchPadWidget;
 
 /**
- * Ultrawide-anchored HUD (live Health pips in HD-2D mode + status banner)
- * and interactive In-Game Settings Menu (F1 / Esc / Controller Guide).
+ * Ultrawide-anchored HUD (live Health pips in 2.5D mode + status banner),
+ * toggleable multi-touch on-screen NES gamepad overlay,
+ * and interactive In-Game Settings Menu (F1 / Esc / Controller Guide / Touch Menu).
  * Explicitly omits any Save State UI to preserve authentic one-life run integrity.
  */
 class FESTERSQUESTUE_API SFQOverlayWidget : public SCompoundWidget
@@ -23,6 +27,7 @@ public:
 		SLATE_EVENT(FFQOnSettingsChanged, OnSettingsChanged)
 		SLATE_EVENT(FFQOnHardReset, OnHardReset)
 		SLATE_EVENT(FFQOnCloseMenu, OnCloseMenu)
+		SLATE_EVENT(FFQOnToggleMenu, OnToggleMenu)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -34,13 +39,17 @@ public:
 		bool bInShowSettingsMenu,
 		const FString& InControllerStatus,
 		const FString& InToastText,
-		UTexture2D* InVanillaHudTexture = nullptr);
+		UTexture2D* InVanillaHudTexture = nullptr,
+		const FString& InErrorMessage = FString());
+
+	/** Polls currently held virtual multi-touch gamepad buttons (0 when touch overlay is off or menu is open). */
+	void PollTouchInput(uint8& OutButtons, uint8& OutTurboMask) const;
 
 	/** Navigate and activate Settings Menu items via Gamepad/Steam Controller or Keyboard. */
 	void NavigateMenu(int32 DeltaRow, int32 DeltaAdjust, bool bActivate);
 
 private:
-	static constexpr int32 NumMenuRows = 12;
+	static constexpr int32 NumMenuRows = 13;
 	void ActivateRow(int32 RowIndex, int32 DeltaAdjust);
 	FSlateColor GetRowLabelColor(int32 RowIndex) const;
 	FText GetRowLabelText(int32 RowIndex, const FString& BaseLabel) const;
@@ -56,6 +65,9 @@ private:
 	FFQOnSettingsChanged OnSettingsChanged;
 	FFQOnHardReset OnHardReset;
 	FFQOnCloseMenu OnCloseMenu;
+	FFQOnToggleMenu OnToggleMenu;
+
+	TSharedPtr<SFQTouchPadWidget> TouchPadWidget;
 
 	FFQSettings CachedSettings;
 	int32 HealthPips = 0;
@@ -64,5 +76,6 @@ private:
 	int32 SelectedRow = 0;
 	FString ControllerStatus;
 	FString ToastText;
+	FString ErrorMessage;
 	FSlateBrush VanillaHudBrush;
 };

@@ -36,18 +36,21 @@ void AFQPlayerController::BeginPlay()
 		SetViewTarget(RendererActor);
 	}
 
-	// Mount ultrawide Slate HUD + Settings Overlay
+	// Mount ultrawide Slate HUD + Toggleable Multi-Touch Overlay + Settings Menu
 	if (GEngine && GEngine->GameViewport)
 	{
 		OverlayWidget = SNew(SFQOverlayWidget)
 			.OnSettingsChanged(FFQOnSettingsChanged::CreateUObject(this, &AFQPlayerController::ApplyUpdatedSettings))
 			.OnHardReset(FFQOnHardReset::CreateUObject(this, &AFQPlayerController::TriggerHardReset))
-			.OnCloseMenu(FFQOnCloseMenu::CreateUObject(this, &AFQPlayerController::ToggleSettingsMenu));
+			.OnCloseMenu(FFQOnCloseMenu::CreateUObject(this, &AFQPlayerController::ToggleSettingsMenu))
+			.OnToggleMenu(FFQOnToggleMenu::CreateUObject(this, &AFQPlayerController::ToggleSettingsMenu));
 
 		GEngine->GameViewport->AddViewportWidgetContent(SNew(SWeakWidget).PossiblyNullContent(OverlayWidget.ToSharedRef()), 50);
 	}
 
-#if FQ_DEV_BUILD
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	ShowToast(TEXT("Fester's Quest 2.5D | Tap MENU or Back+Start for Settings & Touch Toggle"), 6.0f);
+#elif FQ_DEV_BUILD
 	ShowToast(TEXT("[DEV BUILD] F9/N/L3: Noclip | F10/G/LB+L3: God Mode | F1: Settings | F2: 2.5D/2D"), 8.0f);
 #else
 	ShowToast(TEXT("Fester's Quest 2.5D | F1: Settings | F2: 2.5D/2D | [/]: Tilt | F3: Filter | C/R4: Turbo"), 6.0f);
@@ -122,6 +125,90 @@ void AFQPlayerController::PollKeyboardInput(uint8& InOutButtons, uint8& InOutTur
 	{
 		InOutTurboMask |= FQ_BTN_B;
 	}
+}
+
+void AFQPlayerController::PollNativeGamepadInput(
+	uint8& InOutButtons,
+	uint8& InOutTurboMask,
+	bool& bOutToggleMenu,
+	bool& bOutToggleVisualMode,
+	bool& bOutCycleFilter,
+	bool& bOutToggleTurboB)
+{
+	bOutToggleMenu = false;
+	bOutToggleVisualMode = false;
+	bOutCycleFilter = false;
+	bOutToggleTurboB = false;
+
+	uint8 PadButtons = 0;
+	uint8 PadTurbo = 0;
+
+	if (IsInputKeyDown(EKeys::Gamepad_DPad_Up))    PadButtons |= FQ_BTN_UP;
+	if (IsInputKeyDown(EKeys::Gamepad_DPad_Down))  PadButtons |= FQ_BTN_DOWN;
+	if (IsInputKeyDown(EKeys::Gamepad_DPad_Left))  PadButtons |= FQ_BTN_LEFT;
+	if (IsInputKeyDown(EKeys::Gamepad_DPad_Right)) PadButtons |= FQ_BTN_RIGHT;
+
+	const float LX = GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
+	const float LY = GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
+	if (LX < -0.35f) PadButtons |= FQ_BTN_LEFT;
+	if (LX >  0.35f) PadButtons |= FQ_BTN_RIGHT;
+	if (LY >  0.35f) PadButtons |= FQ_BTN_UP;
+	if (LY < -0.35f) PadButtons |= FQ_BTN_DOWN;
+
+	// Standard NES mapping matching SDL3 stack: X/B = Shoot (NES B), A = Use Item (NES A)
+	if (IsInputKeyDown(EKeys::Gamepad_FaceButton_Left) || IsInputKeyDown(EKeys::Gamepad_FaceButton_Right))
+	{
+		PadButtons |= FQ_BTN_B;
+	}
+	if (IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom))
+	{
+		PadButtons |= FQ_BTN_A;
+	}
+	if (IsInputKeyDown(EKeys::Gamepad_Special_Right))
+	{
+		PadButtons |= FQ_BTN_START;
+	}
+	if (IsInputKeyDown(EKeys::Gamepad_Special_Left))
+	{
+		PadButtons |= FQ_BTN_SELECT;
+	}
+
+	// Hold-to-Turbo Fire: Y / RB / RT
+	if (IsInputKeyDown(EKeys::Gamepad_FaceButton_Top) ||
+		IsInputKeyDown(EKeys::Gamepad_RightShoulder) ||
+		GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > 0.5f)
+	{
+		PadTurbo |= FQ_BTN_B;
+	}
+
+	// Shortcuts on Android / UE Native Gamepads
+	const bool bMenuCombo = IsInputKeyDown(EKeys::Gamepad_Special_Left) && IsInputKeyDown(EKeys::Gamepad_Special_Right);
+	if ((bMenuCombo && !bPrevNativeMenuCombo) || WasInputKeyJustPressed(EKeys::Android_Back))
+	{
+		bOutToggleMenu = true;
+	}
+	bPrevNativeMenuCombo = bMenuCombo;
+
+	if (IsInputKeyDown(EKeys::Gamepad_LeftShoulder) && WasInputKeyJustPressed(EKeys::Gamepad_RightShoulder))
+	{
+		bOutToggleVisualMode = true;
+	}
+	if (WasInputKeyJustPressed(EKeys::Gamepad_RightThumbstick))
+	{
+		bOutCycleFilter = true;
+	}
+	if (WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick))
+	{
+		bOutToggleTurboB = true;
+	}
+
+	if (PadButtons != 0 || PadTurbo != 0 || bOutToggleMenu || bOutToggleVisualMode || bOutCycleFilter || bOutToggleTurboB)
+	{
+		bNativeGamepadActive = true;
+	}
+
+	InOutButtons |= PadButtons;
+	InOutTurboMask |= PadTurbo;
 }
 
 void AFQPlayerController::HandleShortcutKeys()
@@ -224,15 +311,30 @@ void AFQPlayerController::PlayerTick(float DeltaTime)
 	UFQCoreSubsystem* Core = CoreSubsystem.Get();
 	if (!Core) return;
 
-	// Poll standalone SDL 3.4.22 (Steam Controller 2026 + all gamepads) & Keyboard
+	// Poll standalone SDL 3.4.22 (Windows/Desktop Steam Controller 2026 + all gamepads),
+	// UE5 Native Gamepad (Android Bluetooth/USB/Handheld controllers), Keyboard, and Multi-Touch Overlay.
 	const FFQSettings& CurSettings = Core->GetSettings();
 	const FFQGamepadPollResult PadRes = SdlInput.Poll(CurSettings.bEnableSteamControllerGyro);
 
-	if (PadRes.bToggleSettings)
+	uint8 CombinedButtons = PadRes.NesButtons;
+	uint8 CombinedTurbo   = PadRes.TurboHoldMask;
+
+	bool bNativeToggleMenu = false;
+	bool bNativeToggleVisualMode = false;
+	bool bNativeCycleFilter = false;
+	bool bNativeToggleTurboB = false;
+	if (!PadRes.bControllerConnected)
+	{
+		PollNativeGamepadInput(
+			CombinedButtons, CombinedTurbo,
+			bNativeToggleMenu, bNativeToggleVisualMode, bNativeCycleFilter, bNativeToggleTurboB);
+	}
+
+	if (PadRes.bToggleSettings || bNativeToggleMenu)
 	{
 		ToggleSettingsMenu();
 	}
-	if (PadRes.bToggleVisualMode)
+	if (PadRes.bToggleVisualMode || bNativeToggleVisualMode)
 	{
 		FFQSettings S = CurSettings;
 		S.VisualMode = (S.VisualMode == EFQVisualMode::OctopathHD2D) ? EFQVisualMode::Classic2D : EFQVisualMode::OctopathHD2D;
@@ -255,14 +357,14 @@ void AFQPlayerController::PlayerTick(float DeltaTime)
 			? TEXT("Camera Tilt: 0.0 deg (Faithful 2D — No 3D Effects)")
 			: FString::Printf(TEXT("Camera Tilt: %.1f deg"), S.CameraTiltDegrees));
 	}
-	if (PadRes.bCycleFilter)
+	if (PadRes.bCycleFilter || bNativeCycleFilter)
 	{
 		FFQSettings S = CurSettings;
 		S.FilterPreset = static_cast<EFQFilterPreset>((static_cast<uint8>(S.FilterPreset) + 1) % 6);
 		Core->ApplySettings(S);
 		ShowToast(TEXT("Cycled Graphical Filter"));
 	}
-	if (PadRes.bToggleTurboB)
+	if (PadRes.bToggleTurboB || bNativeToggleTurboB)
 	{
 		FFQSettings S = CurSettings;
 		S.bTurboToggleB = !S.bTurboToggleB;
@@ -284,9 +386,16 @@ void AFQPlayerController::PlayerTick(float DeltaTime)
 	}
 #endif
 
-	uint8 CombinedButtons = PadRes.NesButtons;
-	uint8 CombinedTurbo   = PadRes.TurboHoldMask;
 	PollKeyboardInput(CombinedButtons, CombinedTurbo);
+
+	if (OverlayWidget.IsValid())
+	{
+		uint8 TouchButtons = 0;
+		uint8 TouchTurbo = 0;
+		OverlayWidget->PollTouchInput(TouchButtons, TouchTurbo);
+		CombinedButtons |= TouchButtons;
+		CombinedTurbo   |= TouchTurbo;
+	}
 
 	// Full Gamepad / Steam Controller + Keyboard navigation when Settings Menu is open
 	if (bSettingsMenuOpen && OverlayWidget.IsValid())
@@ -337,13 +446,24 @@ void AFQPlayerController::PlayerTick(float DeltaTime)
 			else if (bGM)        DisplayToast = TEXT("[DEV] GOD MODE ON (F10/G/LB+L3)");
 		}
 #endif
+		FString ControllerDesc = SdlInput.GetStatusSummary();
+		if (!PadRes.bControllerConnected && bNativeGamepadActive)
+		{
+			ControllerDesc = TEXT("Android / Native Gamepad");
+		}
+		else if (!PadRes.bControllerConnected && Core->GetSettings().bShowTouchControls)
+		{
+			ControllerDesc = TEXT("Touch Controls + Gamepad Ready");
+		}
+
 		OverlayWidget->UpdateLiveStatus(
 			Core->GetSettings(),
 			Snap.game.health_pips,
 			Snap.game.mode,
 			bSettingsMenuOpen,
-			SdlInput.GetStatusSummary(),
+			ControllerDesc,
 			DisplayToast,
-			Core->GetVanillaHudTexture());
+			Core->GetVanillaHudTexture(),
+			Core->GetCoreErrorMessage());
 	}
 }

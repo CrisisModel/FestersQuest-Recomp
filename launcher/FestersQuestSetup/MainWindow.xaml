@@ -455,7 +455,8 @@
             <DockPanel Grid.Row="1" LastChildFill="False" Margin="0,18,0,0">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnResetSettings" Style="{StaticResource GhostButton}" Content="Reset Defaults" Margin="0,0,8,0"/>
-                    <Button x:Name="BtnOpenSetup"     Style="{StaticResource GhostButton}" Content="Setup / Update..." Margin="0,0,12,0"/>
+                    <Button x:Name="BtnOpenSetup"     Style="{StaticResource GhostButton}" Content="Setup / Update..." Margin="0,0,8,0"/>
+                    <Button x:Name="BtnOpenAndroid"   Style="{StaticResource GhostButton}" Content="Build Android APK..." Margin="0,0,12,0"/>
                     <TextBlock x:Name="TxtSettingsSaved" Text="Settings synced with game" VerticalAlignment="Center" FontSize="11.5" Foreground="#69B38D"/>
                 </StackPanel>
                 <Button x:Name="BtnPlayMain" Style="{StaticResource PlayButton}" DockPanel.Dock="Right"
@@ -476,23 +477,25 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Mode Selector: Express Zero-Install vs. Build From Source -->
+            <!-- Mode Selector: Express Windows vs. Android APK Builder vs. Build From Source -->
             <Border Grid.Row="0" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
                     BorderThickness="1" CornerRadius="8" Padding="5" Margin="0,0,0,10">
-                <UniformGrid Columns="2">
+                <UniformGrid Columns="3">
                     <Button x:Name="BtnModeExpress" Style="{StaticResource GhostButton}"
-                            Content="⚡ Express Install  (No Tools Required)" Margin="0,0,4,0"/>
+                            Content="⚡ Windows Express" Margin="0,0,4,0"/>
+                    <Button x:Name="BtnModeAndroid" Style="{StaticResource GhostButton}"
+                            Content="📱 Build Android APK" Margin="2,0,2,0"/>
                     <Button x:Name="BtnModeSource" Style="{StaticResource GhostButton}"
-                            Content="🛠 Build From Source  (UE 5.9 + VS 2022)" Margin="4,0,0,0"/>
+                            Content="🛠 Build From Source" Margin="4,0,0,0"/>
                 </UniformGrid>
             </Border>
 
-            <!-- Card 1: ROM & Install Location -->
+            <!-- Card 1: ROM & Install / Output Location -->
             <Border Grid.Row="1" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
                     BorderThickness="1" CornerRadius="10" Padding="15" Margin="0,0,0,10">
                 <StackPanel>
                     <DockPanel LastChildFill="False" Margin="0,0,0,10">
-                        <TextBlock DockPanel.Dock="Left" Text="GAME ROM &amp; INSTALL LOCATION" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource GoldAccent}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtCard1Header" DockPanel.Dock="Left" Text="GAME ROM &amp; INSTALL LOCATION" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource GoldAccent}" VerticalAlignment="Center"/>
                         <TextBlock x:Name="TxtRomBadge" DockPanel.Dock="Right" Text="Select Fester's Quest (USA).nes" FontSize="11.5" Foreground="#8FA0C4" VerticalAlignment="Center"/>
                     </DockPanel>
 
@@ -513,13 +516,15 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="Install Folder" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedText}"/>
+                        <TextBlock x:Name="TxtFolderLabel" Text="Install Folder" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedText}"/>
                         <TextBox x:Name="BoxWorkspace" Grid.Column="1" Margin="0,0,8,0"/>
                         <Button x:Name="BtnBrowseWorkspace" Style="{StaticResource GhostButton}" Grid.Column="2" Content="Browse..." Padding="12,6"/>
                     </Grid>
 
                     <CheckBox x:Name="ChkShortcutExpress" Style="{StaticResource ToggleSwitch}"
                               Content="Create Desktop Shortcut (with Fester's Quest icon)" IsChecked="True" Margin="0,2,0,0"/>
+                    <CheckBox x:Name="ChkAndroidTouch" Style="{StaticResource ToggleSwitch}"
+                              Content="Enable On-Screen Touch Controls by default (toggleable in-game; gamepad always works)" IsChecked="True" Margin="0,2,0,0" Visibility="Collapsed"/>
                 </StackPanel>
             </Border>
 

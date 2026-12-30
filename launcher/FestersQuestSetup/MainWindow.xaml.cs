@@ -29,13 +29,15 @@ namespace FestersQuestSetup
         private readonly string _defaultRepoUrl;
         private readonly string _configPath;
 
+        private enum SetupMode { WindowsExpress, AndroidApk, SourceBuild }
+
         private Process _activeProc;
         private CancellationTokenSource _cts;
         private bool _isBusy;
         private bool _romValid;
         private bool _loadingSettingsUI;
         private bool _userForcedSetup;
-        private bool _expressMode = true;
+        private SetupMode _setupMode = SetupMode.WindowsExpress;
 
         public MainWindow()
         {
@@ -52,8 +54,9 @@ namespace FestersQuestSetup
             TxtVersion.Text = $"v{_appVersion}";
 
             // Setup mode switcher
-            BtnModeExpress.Click += (_, __) => SetInstallMode(true);
-            BtnModeSource.Click += (_, __) => SetInstallMode(false);
+            BtnModeExpress.Click += (_, __) => SetInstallMode(SetupMode.WindowsExpress);
+            BtnModeAndroid.Click += (_, __) => SetInstallMode(SetupMode.AndroidApk);
+            BtnModeSource.Click += (_, __) => SetInstallMode(SetupMode.SourceBuild);
 
             // Wire Setup View events
             BtnRefresh.Click += (_, __) => CheckPrerequisites();
@@ -68,7 +71,8 @@ namespace FestersQuestSetup
 
             // Wire Play & Pre-Launch Settings View events
             BtnPlayMain.Click += (_, __) => LaunchGame();
-            BtnOpenSetup.Click += (_, __) => { _userForcedSetup = true; CheckPrerequisites(); RefreshViewMode(); };
+            BtnOpenSetup.Click += (_, __) => { _userForcedSetup = true; SetInstallMode(SetupMode.WindowsExpress); CheckPrerequisites(); RefreshViewMode(); };
+            BtnOpenAndroid.Click += (_, __) => { _userForcedSetup = true; SetInstallMode(SetupMode.AndroidApk); RefreshViewMode(); };
             BtnResetSettings.Click += (_, __) => ResetSettingsToDefaults();
 
             CmbVisualMode.SelectionChanged += (_, __) => OnSettingsControlChanged();
@@ -90,38 +94,59 @@ namespace FestersQuestSetup
             Closing += (_, __) => CancelActiveOperation();
 
             InitializeWorkspace();
-            SetInstallMode(true);
+            SetInstallMode(SetupMode.WindowsExpress);
             LoadGameSettingsIntoUI();
             RefreshViewMode();
         }
 
-        private void SetInstallMode(bool express)
+        private void SetInstallMode(SetupMode mode)
         {
-            _expressMode = express;
-            SourceEnvCard.Visibility = express ? Visibility.Collapsed : Visibility.Visible;
-            SourceOptionsExpander.Visibility = express ? Visibility.Collapsed : Visibility.Visible;
-            ChkShortcutExpress.Visibility = express ? Visibility.Visible : Visibility.Collapsed;
+            _setupMode = mode;
+            bool isExpress = (mode == SetupMode.WindowsExpress);
+            bool isAndroid = (mode == SetupMode.AndroidApk);
+            bool isSource  = (mode == SetupMode.SourceBuild);
+
+            SourceEnvCard.Visibility = isSource ? Visibility.Visible : Visibility.Collapsed;
+            SourceOptionsExpander.Visibility = isSource ? Visibility.Visible : Visibility.Collapsed;
+            ChkShortcutExpress.Visibility = isExpress ? Visibility.Visible : Visibility.Collapsed;
+            ChkAndroidTouch.Visibility = isAndroid ? Visibility.Visible : Visibility.Collapsed;
+
+            TxtCard1Header.Text = isAndroid ? "GAME ROM & ANDROID APK OUTPUT" : "GAME ROM & INSTALL LOCATION";
+            TxtFolderLabel.Text = isAndroid ? "Output Folder" : "Install Folder";
 
             var activeBg = new SolidColorBrush(Color.FromRgb(35, 58, 107));
             var activeBd = new SolidColorBrush(Color.FromRgb(82, 134, 240));
             var idleBg = new SolidColorBrush(Color.FromRgb(20, 25, 38));
             var idleBd = new SolidColorBrush(Color.FromRgb(36, 45, 68));
 
-            BtnModeExpress.Background = express ? activeBg : idleBg;
-            BtnModeExpress.BorderBrush = express ? activeBd : idleBd;
-            BtnModeSource.Background = express ? idleBg : activeBg;
-            BtnModeSource.BorderBrush = express ? idleBd : activeBd;
+            BtnModeExpress.Background = isExpress ? activeBg : idleBg;
+            BtnModeExpress.BorderBrush = isExpress ? activeBd : idleBd;
+            BtnModeAndroid.Background = isAndroid ? activeBg : idleBg;
+            BtnModeAndroid.BorderBrush = isAndroid ? activeBd : idleBd;
+            BtnModeSource.Background = isSource ? activeBg : idleBg;
+            BtnModeSource.BorderBrush = isSource ? activeBd : idleBd;
 
-            if (!express)
+            if (isSource)
             {
                 CheckPrerequisites();
             }
 
             if (!_isBusy)
             {
-                TxtLog.Text = express
-                    ? "Express Install requires ZERO build tools or Unreal Engine. Select your legally dumped Fester's Quest (USA).nes ROM and click Install."
-                    : "Developer Source Build compiles everything locally using Git, CMake, Visual Studio 2022, .NET 4.8+ SDK, and Unreal Engine 5.9.";
+                if (isExpress)
+                {
+                    TxtLog.Text = "Windows Express Install requires ZERO build tools or Unreal Engine. Select your legally dumped Fester's Quest (USA).nes ROM and click Install.";
+                }
+                else if (isAndroid)
+                {
+                    TxtLog.Text = "Android APK Builder requires ZERO Android Studio, NDK, Java, or Unreal Engine.\n" +
+                                  "Select your legally dumped Fester's Quest (USA).nes ROM and click Build Android APK.\n" +
+                                  "The resulting FestersQuest25D-arm64.apk will be saved in <Output Folder>\\Android ready to copy and install on your Android phone or handheld.";
+                }
+                else
+                {
+                    TxtLog.Text = "Developer Source Build compiles everything locally using Git, CMake, Visual Studio 2022, .NET 4.8+ SDK, and Unreal Engine 5.9.";
+                }
             }
             RefreshViewMode();
         }
@@ -255,7 +280,9 @@ namespace FestersQuestSetup
                 TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(91, 227, 161));
                 BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(22, 50, 40));
                 BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(38, 104, 78));
-                BtnBuild.Content = _expressMode ? "⚡ Update / Reinstall Game" : "Update & Rebuild From Source";
+                BtnBuild.Content = _setupMode == SetupMode.AndroidApk
+                    ? "📱 Build Android APK"
+                    : (_setupMode == SetupMode.WindowsExpress ? "⚡ Update / Reinstall Game" : "Update & Rebuild From Source");
             }
             else
             {
@@ -263,7 +290,9 @@ namespace FestersQuestSetup
                 TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(244, 206, 106));
                 BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(49, 39, 20));
                 BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(118, 92, 42));
-                BtnBuild.Content = _expressMode ? "⚡ Install Fester's Quest" : "Build & Install From Source";
+                BtnBuild.Content = _setupMode == SetupMode.AndroidApk
+                    ? "📱 Build Android APK"
+                    : (_setupMode == SetupMode.WindowsExpress ? "⚡ Install Fester's Quest" : "Build & Install From Source");
             }
         }
 
@@ -731,14 +760,17 @@ namespace FestersQuestSetup
             SetProgress(3);
             BtnBuild.IsEnabled = false;
             BtnModeExpress.IsEnabled = false;
+            BtnModeAndroid.IsEnabled = false;
             BtnModeSource.IsEnabled = false;
             BtnCancel.IsEnabled = true;
             BtnBackToPlay.Visibility = Visibility.Collapsed;
 
             try
             {
-                if (_expressMode)
+                if (_setupMode == SetupMode.WindowsExpress)
                     await RunExpressInstallAsync(ws, rom, _cts.Token);
+                else if (_setupMode == SetupMode.AndroidApk)
+                    await RunAndroidApkBuildAsync(ws, rom, _cts.Token);
                 else
                     await RunSourceBuildAsync(ws, rom, allowUnverified);
             }
@@ -758,6 +790,7 @@ namespace FestersQuestSetup
                 _cts = null;
                 BtnBuild.IsEnabled = true;
                 BtnModeExpress.IsEnabled = true;
+                BtnModeAndroid.IsEnabled = true;
                 BtnModeSource.IsEnabled = true;
                 BtnCancel.IsEnabled = false;
                 RefreshViewMode();
@@ -905,6 +938,218 @@ namespace FestersQuestSetup
             LoadGameSettingsIntoUI();
             _userForcedSetup = false;
             TxtSettingsSaved.Text = "✓ Express install complete! Ready to play.";
+        }
+
+        private async Task RunAndroidApkBuildAsync(string ws, string romPath, CancellationToken ct)
+        {
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string outDir = Path.Combine(ws, "Android");
+            string tmpDir = Path.Combine(ws, "_tmp_android_recomp");
+            string kitDir = Path.Combine(tmpDir, "kit");
+            string zigDir = Path.Combine(tmpDir, "zig");
+            string genDir = Path.Combine(tmpDir, "gen_work");
+            string objDir = Path.Combine(tmpDir, "obj_arm64");
+
+            Directory.CreateDirectory(outDir);
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            Directory.CreateDirectory(kitDir);
+            Directory.CreateDirectory(zigDir);
+            Directory.CreateDirectory(genDir);
+            Directory.CreateDirectory(objDir);
+
+            // 1. Locate clean-room FestersQuestUE-Android-Base.apk & FestersQuest-RecompKit.zip
+            string localBaseApk = Path.Combine(exeDir, "FestersQuestUE-Android-Base.apk");
+            string localKitZip  = Path.Combine(exeDir, "FestersQuest-RecompKit.zip");
+            string baseApkUrl = null, kitUrl = null;
+
+            if (!File.Exists(localBaseApk) || !File.Exists(localKitZip))
+            {
+                string ownerRepo = ParseOwnerRepo(_defaultRepoUrl);
+                AppendLog($"Checking latest releases on GitHub ({ownerRepo})...");
+                var assets = await ResolveReleaseAssetsAsync(ownerRepo, ct);
+                assets.TryGetValue("FestersQuestUE-Android-Base.apk", out baseApkUrl);
+                assets.TryGetValue("FestersQuest-RecompKit.zip", out kitUrl);
+            }
+
+            if (!File.Exists(localKitZip) && string.IsNullOrEmpty(kitUrl))
+                throw new InvalidOperationException("Could not find FestersQuest-RecompKit.zip on GitHub Releases or next to the launcher.");
+
+            if (!File.Exists(localBaseApk) && string.IsNullOrEmpty(baseApkUrl))
+                throw new InvalidOperationException(
+                    "Clean-room Android base package (FestersQuestUE-Android-Base.apk) is not attached to a GitHub Release yet.\n" +
+                    "Package it with tools\\package_android_base.ps1 and upload it to a Release (or place it next to FestersQuestSetup.exe).");
+
+            // 2. Download FestersQuestUE-Android-Base.apk (if not placed locally next to launcher)
+            string baseApkPath = File.Exists(localBaseApk) ? localBaseApk : Path.Combine(tmpDir, "FestersQuestUE-Android-Base.apk");
+            if (!File.Exists(localBaseApk))
+            {
+                await DownloadFileWithProgressAsync(baseApkUrl, baseApkPath, "Android Clean-Room Base APK", 5, 42, ct);
+            }
+            else
+            {
+                AppendLog($"Using local Android base APK: {localBaseApk}");
+                SetProgress(42);
+            }
+
+            // 3. Download & extract FestersQuest-RecompKit.zip (must contain android_arm64/)
+            string kitZipPath = File.Exists(localKitZip) ? localKitZip : Path.Combine(tmpDir, "FestersQuest-RecompKit.zip");
+            if (!File.Exists(localKitZip))
+            {
+                await DownloadFileWithProgressAsync(kitUrl, kitZipPath, "Static Recomp Kit", 42, 52, ct);
+            }
+            AppendLog("Extracting FestersQuest-RecompKit...");
+            await ExtractZipOverwriteAsync(kitZipPath, kitDir, ct);
+
+            string androidKitDir = Path.Combine(kitDir, "android_arm64");
+            string androidRuntimeA = Path.Combine(androidKitDir, "libfq_runtime.a");
+            string androidSysInc   = Path.Combine(androidKitDir, "sysroot_inc");
+            string androidSysLib   = Path.Combine(androidKitDir, "sysroot_lib");
+            string androidMapFile  = Path.Combine(androidKitDir, "FestersQuestCore.map");
+            if (!File.Exists(androidRuntimeA) || !Directory.Exists(androidSysInc) || !Directory.Exists(androidSysLib))
+            {
+                throw new InvalidOperationException(
+                    "The downloaded FestersQuest-RecompKit.zip does not include the android_arm64 runtime.\n" +
+                    "Wait for the latest GitHub Actions release (built with Android NDK) or rebuild RecompKit with tools\\build_recomp_kit.ps1.");
+            }
+            SetProgress(56);
+
+            // 4. Download & extract portable Zig 0.14.0 (used to cross-compile arm64 Android .so!)
+            string zigZipPath = Path.Combine(tmpDir, $"zig-{ZigVersion}.zip");
+            await DownloadFileWithProgressAsync(ZigZipUrl, zigZipPath, $"Portable Zig {ZigVersion} Cross-Compiler", 56, 70, ct);
+            AppendLog("Extracting portable Zig cross-compiler (temporary, cleaned up after build)...");
+            await ExtractZipOverwriteAsync(zigZipPath, zigDir, ct);
+            string zigExe = Directory.GetFiles(zigDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (string.IsNullOrEmpty(zigExe)) throw new FileNotFoundException("zig.exe not found after extraction.");
+            SetProgress(73);
+
+            // 5. Run NESRecomp.exe locally on user's legally dumped ROM -> generates C banks
+            AppendLog("Statically recompiling your Fester's Quest ROM to C11...");
+            string nesRecompExe = Path.Combine(kitDir, "NESRecomp.exe");
+            string gameToml = Path.Combine(kitDir, "game.toml");
+            string seedsTxt = Path.Combine(kitDir, "seeds.txt");
+            int nrCode = await RunProcessAsync(
+                nesRecompExe,
+                $"\"{romPath}\" --game \"{gameToml}\" --cycle-accurate --output-prefix game --cycle-seed-file \"{seedsTxt}\"",
+                genDir);
+            if (nrCode != 0 || ct.IsCancellationRequested)
+                throw new InvalidOperationException($"NESRecomp failed with exit code {nrCode}.");
+
+            string[] genFiles = Directory.GetFiles(Path.Combine(genDir, "generated"), "game_cyc*.c");
+            if (genFiles.Length == 0) throw new InvalidOperationException("NESRecomp generated zero C files.");
+            AppendLog($"Generated {genFiles.Length} native C translation units. Cross-compiling for Android arm64-v8a...");
+            SetProgress(78);
+
+            var zigEnv = new Dictionary<string, string>
+            {
+                ["ZIG_LOCAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_local_cache"),
+                ["ZIG_GLOBAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_global_cache")
+            };
+
+            // 6a. Compile each generated C bank to aarch64 Android PIC object file (.o)
+            var compiledObjs = new List<string>();
+            for (int i = 0; i < genFiles.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string srcFile = genFiles[i];
+                string objFile = Path.Combine(objDir, Path.GetFileNameWithoutExtension(srcFile) + ".o");
+                var ccArgs = new List<string>
+                {
+                    "cc", "-target", "aarch64-linux-android.28", "-std=c11", "-fPIC", "-O2",
+                    "-fvisibility=hidden", "-DANDROID", "-D__ANDROID__", "-DNDEBUG",
+                    "-DNESRECOMP_NATIVE_INTERVALS=1", "-DNESRECOMP_PPU_HLE=1",
+                    "-DNESRECOMP_PPU_NATIVE=1", "-DNESRECOMP_NATIVE_WAIT_LOOPS=1",
+                    $"-I\"{Path.Combine(kitDir, "include")}\"",
+                    $"-isystem \"{androidSysInc}\"",
+                    $"-isystem \"{Path.Combine(androidSysInc, "aarch64-linux-android")}\"",
+                    "-c", $"\"{srcFile}\"", "-o", $"\"{objFile}\""
+                };
+                int ccCode = await RunProcessAsync(zigExe, string.Join(" ", ccArgs), tmpDir, zigEnv);
+                if (ccCode != 0 || !File.Exists(objFile))
+                    throw new InvalidOperationException($"Android arm64 compile failed for {Path.GetFileName(srcFile)} (exit {ccCode}).");
+                compiledObjs.Add(objFile);
+                SetProgress(78 + (10.0 * (i + 1) / genFiles.Length));
+            }
+
+            // 6b. Link libFestersQuestCore.so (arm64-v8a, 16 KB ELF page-aligned, clean ABI version-script)
+            AppendLog("Linking Android arm64-v8a libFestersQuestCore.so (16 KB page-aligned)...");
+            string coreSoOut = Path.Combine(tmpDir, "libFestersQuestCore.so");
+            var ldArgs = new List<string>
+            {
+                "ld.lld", "-shared",
+                "-z", "max-page-size=16384",
+                "-z", "common-page-size=16384",
+                "-soname", "libFestersQuestCore.so",
+                "--eh-frame-hdr", "--hash-style=gnu", "--build-id=sha1",
+                "--strip-debug", "-u", "fq_init_from_file",
+                $"--version-script=\"{androidMapFile}\"",
+                $"\"{Path.Combine(androidSysLib, "crtbegin_so.o")}\""
+            };
+            foreach (string o in compiledObjs) ldArgs.Add($"\"{o}\"");
+            ldArgs.Add($"\"{androidRuntimeA}\"");
+            foreach (string optStatic in new[] { "libc++_static.a", "libc++abi.a", "libunwind.a", "libclang_rt.builtins-aarch64-android.a" })
+            {
+                string fullStatic = Path.Combine(androidSysLib, optStatic);
+                if (File.Exists(fullStatic)) ldArgs.Add($"\"{fullStatic}\"");
+            }
+            ldArgs.Add($"-L\"{androidSysLib}\"");
+            ldArgs.Add("-lm");
+            ldArgs.Add("-ldl");
+            ldArgs.Add("-llog");
+            ldArgs.Add("-lc");
+            ldArgs.Add($"\"{Path.Combine(androidSysLib, "crtend_so.o")}\"");
+            ldArgs.Add("-o");
+            ldArgs.Add($"\"{coreSoOut}\"");
+
+            int ldCode = await RunProcessAsync(zigExe, string.Join(" ", ldArgs), tmpDir, zigEnv);
+            if (ldCode != 0 || ct.IsCancellationRequested || !File.Exists(coreSoOut))
+                throw new InvalidOperationException($"Android arm64 link failed with exit code {ldCode}.");
+            SetProgress(91);
+
+            // 7. Repack Base APK with libFestersQuestCore.so + user's ROM + initial settings, 16KB-aligned, APK v2 signed!
+            string finalApkPath = Path.Combine(outDir, "FestersQuest25D-arm64.apk");
+            string keystorePath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "FestersQuest25D", "android_signing_key.pfx");
+
+            var androidSettings = ReadSettingsFromUI();
+            androidSettings.ShowTouchControls = (ChkAndroidTouch.IsChecked == true);
+            byte[] iniBytes = new System.Text.UTF8Encoding(false).GetBytes(androidSettings.SerializeIni());
+
+            var injected = new Dictionary<string, byte[]>
+            {
+                ["lib/arm64-v8a/libFestersQuestCore.so"] = File.ReadAllBytes(coreSoOut),
+                ["assets/festers_quest.nes"]             = File.ReadAllBytes(romPath),
+                ["assets/fq_settings.ini"]               = iniBytes
+            };
+
+            await Task.Run(() => ApkBuilder.BuildAndSignApk(baseApkPath, finalApkPath, injected, keystorePath, AppendLog), ct);
+            SetProgress(97);
+
+            // 8. Clean up temporary compiler & intermediate build files
+            AppendLog("Cleaning up temporary compiler files...");
+            try { Directory.Delete(tmpDir, true); } catch { }
+
+            double apkMB = new FileInfo(finalApkPath).Length / (1024.0 * 1024.0);
+            SetProgress(100);
+            AppendLog("");
+            AppendLog("================================================================");
+            AppendLog($"  SUCCESS! Android APK built ({apkMB:0.1} MB):");
+            AppendLog($"  {finalApkPath}");
+            AppendLog("================================================================");
+            AppendLog("Next steps:");
+            AppendLog("  1. Copy FestersQuest25D-arm64.apk to your Android phone or handheld.");
+            AppendLog("  2. Tap the APK on your device to install (allow 'Install unknown apps' if prompted).");
+            AppendLog("  3. Both Bluetooth/USB gamepads and toggleable on-screen touch controls work out of the box!");
+
+            var openRes = MessageBox.Show(
+                $"Android APK built successfully ({apkMB:0.1} MB)!\n\n{finalApkPath}\n\nCopy this file to your Android device and tap it to install.\n\nOpen the output folder now?",
+                "Android APK Ready",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (openRes == MessageBoxResult.Yes)
+            {
+                try { Process.Start("explorer.exe", $"/select,\"{finalApkPath}\""); } catch { }
+            }
         }
 
         private async Task RunSourceBuildAsync(string ws, string rom, bool allowUnverified)

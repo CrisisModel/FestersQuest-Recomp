@@ -24,18 +24,23 @@ namespace FestersQuestSetup
             {
                 string ver = GetMetadata("AppVersion", "1.0.0");
                 string repo = GetMetadata("RepoUrl", "");
-                // Verify MainWindow XAML instantiates cleanly without displaying a window
-                var win = new MainWindow();
-                win.Close();
+                string logPath = Path.Combine(Path.GetTempPath(), "fq_setup_selftest.txt");
                 try
                 {
-                    File.WriteAllText(
-                        Path.Combine(Path.GetTempPath(), "fq_setup_selftest.txt"),
-                        $"FestersQuestSetup v{ver} | RepoUrl={repo} | OK");
+                    // Verify MainWindow XAML instantiates cleanly and APK v2 repacker/signer passes self-test
+                    var win = new MainWindow();
+                    win.Close();
+                    string apkCheck = ApkBuilder.RunSelfTest();
+                    File.WriteAllText(logPath, $"FestersQuestSetup v{ver} | RepoUrl={repo} | {apkCheck} | OK");
+                    Console.WriteLine($"FestersQuestSetup v{ver}");
+                    Shutdown(0);
                 }
-                catch { }
-                Console.WriteLine($"FestersQuestSetup v{ver}");
-                Shutdown(0);
+                catch (Exception ex)
+                {
+                    try { File.WriteAllText(logPath, $"SELFTEST_FAILED: {ex}"); } catch { }
+                    Console.Error.WriteLine(ex.ToString());
+                    Environment.Exit(1);
+                }
                 return;
             }
 
