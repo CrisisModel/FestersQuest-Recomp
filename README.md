@@ -4,6 +4,8 @@ A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Su
 
 > **Legal & Non-Commercial Notice**: `RetroPortingToolKit/nesrecomp` is licensed under the **PolyForm Noncommercial License 1.0.0**. This repository contains **zero** copyrighted ROM data, PRG code, CHR tiles, or audio—you must supply your own legally dumped `Fester's Quest (USA).nes` (iNES, MMC1/SLROM, 262,160 bytes) locally during setup.
 
+> **AI Disclosure**: Much of the source code, Unreal Engine 5.9 2.5D rendering layer, launcher application, build tooling, and documentation in this repository was generated and iterated on with the assistance of AI coding tools under human direction and testing. While features and builds have been tested locally, please review the code carefully and report any bugs or edge cases via Issues.
+
 ---
 
 ## Quick Start (Zero-Install Express Setup!)
