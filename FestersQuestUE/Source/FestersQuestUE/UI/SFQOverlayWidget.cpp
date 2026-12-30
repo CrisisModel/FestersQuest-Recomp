@@ -102,7 +102,7 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 					.Padding(0.0f, 0.0f, 0.0f, 12.0f)
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("FESTER'S QUEST — HD-2D RECOMPILATION SETTINGS (F1 / ESC)")))
+						.Text(FText::FromString(TEXT("FESTER'S QUEST — 2.5D RECOMPILATION SETTINGS (F1 / ESC)")))
 						.ColorAndOpacity(FLinearColor(0.96f, 0.86f, 0.45f))
 					]
 
@@ -115,10 +115,10 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 							[ SNew(STextBlock).Text(this, &SFQOverlayWidget::GetVisualModeText) ])
 					]
 
-					// Row 1: Selectable Octopath Camera Tilt Angle Slider (0..35 deg, subtle default 13.5 deg)
+					// Row 1: Selectable 2.5D Camera Tilt Angle Slider (0..35 deg, subtle default 13.5 deg)
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(1, TEXT("HD-2D Camera Tilt Angle ([ / ] / L5)"),
+						MakeRow(1, TEXT("2.5D Camera Tilt Angle ([ / ] / L5)"),
 							SNew(SHorizontalBox)
 							+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 							[
@@ -394,7 +394,7 @@ FText SFQOverlayWidget::GetTiltValueText() const
 FText SFQOverlayWidget::GetVisualModeText() const
 {
 	return FText::FromString(CachedSettings.VisualMode == EFQVisualMode::OctopathHD2D
-		? TEXT("Octopath HD-2D (2.5D)") : TEXT("Faithful 2D (No 3D Effects)"));
+		? TEXT("2.5D Mode") : TEXT("Faithful 2D (No 3D Effects)"));
 }
 
 FText SFQOverlayWidget::GetFilterText() const

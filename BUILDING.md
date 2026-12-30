@@ -1,4 +1,4 @@
-# Building Fester's Quest HD-2D
+# Building Fester's Quest 2.5D
 
 This guide covers building the standalone Windows x64 executable from a fresh clone of this repository.
 

@@ -7,7 +7,7 @@ namespace FestersQuestSetup
 {
     public sealed class GameSettings
     {
-        public int VisualMode { get; set; } = 0;                 // 0 = Octopath HD-2D, 1 = Faithful 2D (No 3D)
+        public int VisualMode { get; set; } = 0;                 // 0 = 2.5D Mode, 1 = Faithful 2D (No 3D)
         public double CameraTiltDegrees { get; set; } = 13.5;    // 0.0 .. 35.0
         public int FilterPreset { get; set; } = 0;               // 0..5
         public int AspectMode { get; set; } = 0;                 // 0..4

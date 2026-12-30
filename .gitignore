@@ -22,9 +22,10 @@ Play_FestersQuest.bat
 Play_FestersQuest_DEV.bat
 launcher/**/bin/
 launcher/**/obj/
-dist/
-build/
-out/
+/dist/
+/build/
+/out/
+!FestersQuestUE/Build/Windows/Application.ico
 
 # Unreal Engine 5 generated/compiled assets & caches
 # (Materials & Main.umap are regenerated deterministically via FQAssetGenerator)

@@ -1,6 +1,6 @@
-# Fester's Quest — Static Recompilation & Unreal Engine 5.9 HD-2D Port
+# Fester's Quest — Static Recompilation & Unreal Engine 5.9 2.5D Port
 
-A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Sunsoft, 1989) powered by [`RetroPortingToolKit/nesrecomp`](https://github.com/RetroPortingToolKit/nesrecomp) and ported to **Unreal Engine 5.9** with an **Octopath-style HD-2D** renderer, a **Faithful 2D (No 3D Effects)** mode (supporting both Ultrawide and true 4:3), graphical filters, standalone **Steam Controller (2026)** native HID support (`SDL 3.4.22`), and NMI-locked turbo fire.
+A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Sunsoft, 1989) powered by [`RetroPortingToolKit/nesrecomp`](https://github.com/RetroPortingToolKit/nesrecomp) and ported to **Unreal Engine 5.9** with a **2.5D** renderer, a **Faithful 2D (No 3D Effects)** mode (supporting both Ultrawide and true 4:3), graphical filters, standalone **Steam Controller (2026)** native HID support (`SDL 3.4.22`), and NMI-locked turbo fire.
 
 > **Legal & Non-Commercial Notice**: `RetroPortingToolKit/nesrecomp` is licensed under the **PolyForm Noncommercial License 1.0.0**. This repository contains **zero** copyrighted ROM data, PRG code, CHR tiles, or audio—you must supply your own legally dumped `Fester's Quest (USA).nes` (iNES, MMC1/SLROM, 262,160 bytes) locally during setup.
 
@@ -23,7 +23,7 @@ For CLI, manual build, and GitHub Actions release details, see **[BUILDING.md](B
 
 ## Features
 
-### Octopath-Style HD-2D Mode
+### 2.5D Mode
 - **Live ROM-Tile Rendering**: Decodes the game's own CHR-ROM tiles and live NES palettes into padded `2048×512` / `512×256` atlases (zero tile seams at any angle).
 - **Selectable Camera Tilt (`0°` – `35°`)**: Subtle `13.5°` default tilt; smoothly engages tilt-shift Depth of Field across the extended northern horizon at `>= 15°`, and automatically switches to **Faithful 2D (No 3D Effects)** at `0°`.
 - **Hand-Tuned 2.5D World Architecture**:
@@ -43,7 +43,7 @@ For CLI, manual build, and GitHub Actions release details, see **[BUILDING.md](B
 ### Ultrawide, Filters, Audio & Gameplay Integrity
 - **Full-Map Ultrawide (up to `32:9`)**: Decodes the surrounding PRG-ROM overworld, sewer, and UFO maps immediately across the entire viewport, with coastline-aware eastern ocean continuation.
 - **Authentic One-Life Spirit**: **No save states**—only Hard Reset (`Ctrl+R`). Expanded ultrawide bullet/enemy culling is opt-in (OFF by default).
-- **6 Graphical Filters** (work in both HD-2D and Faithful 2D):
+- **6 Graphical Filters** (work in both 2.5D and Faithful 2D):
   `Crisp Pixel`, `CRT Scanlines`, `CRT Aperture Grille`, `ScaleFX Smooth (2x)`, `xBRZ Edge-Aware (2x)`, `Warm Retro CRT + Bloom`.
 - **Cycle-Accurate Sunsoft Audio**: Full 2A03 + DPCM slap-bass audio at 48 kHz.
 
@@ -65,7 +65,7 @@ For CLI, manual build, and GitHub Actions release details, see **[BUILDING.md](B
 | **Start / Inventory** | `Enter` | `Start` / `Menu` | `Menu` |
 | **Select** | `Space` / `Right Shift` | `Back` / `View` | `View` |
 | **Settings Menu** | `F1` / `Esc` | `Guide` / `L3+R3` | `Steam` / `L3+R3` |
-| **Toggle HD-2D / Faithful 2D** | `F2` | — | **`R5` Back Paddle** |
+| **Toggle 2.5D / Faithful 2D** | `F2` | — | **`R5` Back Paddle** |
 | **Adjust Camera Tilt (`0°–35°`)** | `[` / `]` | — | **`L5` Back Paddle** (Cycle) + Optional Gyro |
 | **Cycle Graphical Filter** | `F3` | `R3` | `R3` |
 | **Cycle Aspect / Ultrawide** | `F4` | — | Settings Menu |

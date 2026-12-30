@@ -48,9 +48,9 @@ void AFQPlayerController::BeginPlay()
 	}
 
 #if FQ_DEV_BUILD
-	ShowToast(TEXT("[DEV BUILD] F9/N/L3: Noclip | F10/G/LB+L3: God Mode | F1: Settings | F2: HD-2D/2D"), 8.0f);
+	ShowToast(TEXT("[DEV BUILD] F9/N/L3: Noclip | F10/G/LB+L3: God Mode | F1: Settings | F2: 2.5D/2D"), 8.0f);
 #else
-	ShowToast(TEXT("Fester's Quest HD-2D | F1: Settings | F2: HD-2D/2D | [/]: Tilt | F3: Filter | C/R4: Turbo"), 6.0f);
+	ShowToast(TEXT("Fester's Quest 2.5D | F1: Settings | F2: 2.5D/2D | [/]: Tilt | F3: Filter | C/R4: Turbo"), 6.0f);
 #endif
 }
 
@@ -146,7 +146,7 @@ void AFQPlayerController::HandleShortcutKeys()
 			S.CameraTiltDegrees = 13.5f;
 		}
 		bDirty = true;
-		ShowToast(S.VisualMode == EFQVisualMode::OctopathHD2D ? TEXT("Visual Mode: Octopath HD-2D") : TEXT("Visual Mode: Faithful 2D (No 3D Effects)"));
+		ShowToast(S.VisualMode == EFQVisualMode::OctopathHD2D ? TEXT("Visual Mode: 2.5D") : TEXT("Visual Mode: Faithful 2D (No 3D Effects)"));
 	}
 	if (WasInputKeyJustPressed(EKeys::LeftBracket))
 	{
@@ -241,7 +241,7 @@ void AFQPlayerController::PlayerTick(float DeltaTime)
 			S.CameraTiltDegrees = 13.5f;
 		}
 		Core->ApplySettings(S);
-		ShowToast(S.VisualMode == EFQVisualMode::OctopathHD2D ? TEXT("Visual Mode: Octopath HD-2D") : TEXT("Visual Mode: Faithful 2D (No 3D Effects)"));
+		ShowToast(S.VisualMode == EFQVisualMode::OctopathHD2D ? TEXT("Visual Mode: 2.5D") : TEXT("Visual Mode: Faithful 2D (No 3D Effects)"));
 	}
 	if (PadRes.bCycleTiltAngle)
 	{

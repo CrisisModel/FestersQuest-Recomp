@@ -1,5 +1,5 @@
 @echo off
-title Fester's Quest HD-2D — Setup Wizard
+title Fester's Quest 2.5D — Setup Wizard
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0tools\SetupWizard.ps1"
 if errorlevel 1 (
     echo.

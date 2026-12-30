@@ -15,7 +15,8 @@ namespace FestersQuestSetup
     {
         private const string ExpectedSha256 = "3827DC6D9341105474E8966354AEA5B4114D5957D4D8BFC43D92172750E91260";
         private const long ExpectedRomSize = 262160;
-        private const string DefaultSubfolderName = "FestersQuestHD2D";
+        private const string DefaultSubfolderName = "FestersQuest25D";
+        private const string LegacySubfolderName = "FestersQuestHD2D";
 
         private readonly string _appVersion;
         private readonly string _defaultRepoUrl;
@@ -35,9 +36,9 @@ namespace FestersQuestSetup
             _defaultRepoUrl = App.GetMetadata("RepoUrl", "");
             _configPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "FestersQuestHD2D", "launcher.cfg");
+                "FestersQuest25D", "launcher.cfg");
 
-            Title = $"Fester's Quest HD-2D (v{_appVersion})";
+            Title = $"Fester's Quest 2.5D (v{_appVersion})";
             TxtVersion.Text = $"v{_appVersion}";
 
             // Wire Setup View events
@@ -84,6 +85,7 @@ namespace FestersQuestSetup
         {
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             string localSubfolder = Path.Combine(exeDir, DefaultSubfolderName);
+            string legacySubfolder = Path.Combine(exeDir, LegacySubfolderName);
 
             // 1. If launcher is placed directly inside an existing repository or packaged workspace, use it
             if (IsValidRepoDir(exeDir) || IsGameInstalled(exeDir))
@@ -98,13 +100,22 @@ namespace FestersQuestSetup
                 BoxWorkspace.Text = localSubfolder;
                 return;
             }
+            if (IsGameInstalled(legacySubfolder) || IsValidRepoDir(legacySubfolder))
+            {
+                BoxWorkspace.Text = legacySubfolder;
+                return;
+            }
 
             // 3. Check saved custom folder if user previously installed elsewhere and it still exists
             try
             {
-                if (File.Exists(_configPath))
+                string legacyConfig = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "FestersQuestHD2D", "launcher.cfg");
+                string cfgToRead = File.Exists(_configPath) ? _configPath : legacyConfig;
+                if (File.Exists(cfgToRead))
                 {
-                    string saved = File.ReadAllText(_configPath).Trim();
+                    string saved = File.ReadAllText(cfgToRead).Trim();
                     if (!string.IsNullOrEmpty(saved) && (IsGameInstalled(saved) || IsValidRepoDir(saved)))
                     {
                         BoxWorkspace.Text = saved;

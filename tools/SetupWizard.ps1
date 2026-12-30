@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    User-friendly Windows WPF Setup Wizard for Fester's Quest (UE 5.9 HD-2D Static Recompilation).
+    User-friendly Windows WPF Setup Wizard for Fester's Quest (UE 5.9 2.5D Static Recompilation).
     Runs natively on Windows 10/11 with zero external runtime dependencies (no Python/pip needed).
 #>
 [CmdletBinding()]
@@ -23,7 +23,7 @@ $ExpectedSize   = 262160
 [xml]$Xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Fester's Quest HD-2D — Setup Wizard"
+        Title="Fester's Quest 2.5D — Setup Wizard"
         Width="780" Height="740" MinWidth="720" MinHeight="660"
         WindowStartupLocation="CenterScreen"
         Background="#12141C" Foreground="#EAEFF7" FontFamily="Segoe UI">
@@ -62,9 +62,9 @@ $ExpectedSize   = 262160
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="FESTER'S QUEST — HD-2D RECOMPILATION SETUP"
+            <TextBlock Text="FESTER'S QUEST — 2.5D RECOMPILATION SETUP"
                        FontSize="20" FontWeight="Bold" Foreground="#F5D76E"/>
-            <TextBlock Text="Non-commercial clean-room builder for Unreal Engine 5.9 (Octopath HD-2D + Faithful 2D + Ultrawide + SDL3)"
+            <TextBlock Text="Non-commercial clean-room builder for Unreal Engine 5.9 (2.5D + Faithful 2D + Ultrawide + SDL3)"
                        FontSize="12" Foreground="#9AA7C2" Margin="0,3,0,0"/>
         </StackPanel>
 

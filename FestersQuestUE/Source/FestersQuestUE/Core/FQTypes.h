@@ -6,7 +6,7 @@
 UENUM(BlueprintType)
 enum class EFQVisualMode : uint8
 {
-	OctopathHD2D UMETA(DisplayName = "Octopath HD-2D (2.5D)"),
+	OctopathHD2D UMETA(DisplayName = "2.5D Mode"),
 	Classic2D    UMETA(DisplayName = "Faithful 2D (No 3D Effects)")
 };
 
@@ -49,7 +49,7 @@ struct FFQSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
 	EFQVisualMode VisualMode = EFQVisualMode::OctopathHD2D;
 
-	/** Subtle Octopath-style camera tilt angle in degrees (0 = flat top-down, 13.5 = subtle default, up to 35). */
+	/** Subtle 2.5D camera tilt angle in degrees (0 = flat 2D, 13.5 = subtle default, up to 35). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.0", ClampMax = "35.0"))
 	float CameraTiltDegrees = 13.5f;
 

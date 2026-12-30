@@ -286,7 +286,7 @@ if (-not $SkipUE) {
     Write-Host "  [1/3] Building FestersQuestUEEditor (Win64 Development)..."
     Invoke-Checked $BuildBat @("FestersQuestUEEditor", "Win64", "Development", "-Project=$UProject", "-WaitMutex", "-FromMsBuild")
 
-    Write-Host "  [2/3] Generating HD-2D, SpriteCard, Classic2D, CRT Filter Materials & Main.umap..."
+    Write-Host "  [2/3] Generating 2.5D, SpriteCard, Classic2D, CRT Filter Materials & Main.umap..."
     Invoke-Checked $EditorCmd @($UProject, "-run=FQAssetGenerator", "-unattended", "-nop4", "-nosplash")
 
     # Point DefaultEngine.ini to generated /Game/Maps/Main.Main
@@ -315,6 +315,9 @@ if (Test-Path $WinBin) {
     if (Test-Path $MainCoreDll) { Copy-Item -Force $MainCoreDll $WinBin }
     if (Test-Path $SdlDllPath)  { Copy-Item -Force $SdlDllPath  $WinBin }
     Copy-Item -Force $LocalRom $WinDir
+    $AppIconSrc = Join-Path $RepoRoot "FestersQuestUE\Build\Windows\Application.ico"
+    $AppIconDst = Join-Path $WinDir "FestersQuest.ico"
+    if (Test-Path $AppIconSrc) { Copy-Item -Force $AppIconSrc $AppIconDst }
 
     # Portable launcher (uses %~dp0 so it works from any folder)
     $LauncherPath = Join-Path $RepoRoot "Play_FestersQuest.bat"
@@ -325,12 +328,17 @@ if (Test-Path $WinBin) {
         try {
             $Desktop = [Environment]::GetFolderPath("Desktop")
             $Wsh = New-Object -ComObject WScript.Shell
-            $Lnk = $Wsh.CreateShortcut((Join-Path $Desktop "Fester's Quest HD-2D.lnk"))
+            $Lnk = $Wsh.CreateShortcut((Join-Path $Desktop "Fester's Quest 2.5D.lnk"))
             $Lnk.TargetPath = Join-Path $WinDir "FestersQuestUE.exe"
             $Lnk.WorkingDirectory = $WinDir
-            $Lnk.Description = "Fester's Quest - Unreal Engine 5.9 HD-2D Static Recompilation"
+            $Lnk.Description = "Fester's Quest - Unreal Engine 5.9 2.5D Static Recompilation"
+            if (Test-Path $AppIconDst) {
+                $Lnk.IconLocation = "$AppIconDst,0"
+            } else {
+                $Lnk.IconLocation = "$(Join-Path $WinDir 'FestersQuestUE.exe'),0"
+            }
             $Lnk.Save()
-            Write-Host "  Created Desktop shortcut: Fester's Quest HD-2D.lnk" -ForegroundColor Green
+            Write-Host "  Created Desktop shortcut: Fester's Quest 2.5D.lnk" -ForegroundColor Green
         } catch {
             Write-Warning "Could not create Desktop shortcut: $_"
         }

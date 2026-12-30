@@ -175,11 +175,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "Fester's Quest HD-2D Launcher ${{ steps.ver.outputs.tag }}"
+          name: "Fester's Quest 2.5D Launcher ${{ steps.ver.outputs.tag }}"
           prerelease: ${{ inputs.prerelease || false }}
           generate_release_notes: true
           body: |
-            ## Fester's Quest HD-2D — Standalone Launcher & Setup Wizard (`${{ steps.ver.outputs.tag }}`)
+            ## Fester's Quest 2.5D — Standalone Launcher & Setup Wizard (`${{ steps.ver.outputs.tag }}`)
 
             ### Quick Start
             1. Download **`FestersQuestSetup.exe`** below (native Windows 10/11 executable — no Python or extra runtime required).

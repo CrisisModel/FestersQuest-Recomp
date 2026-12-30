@@ -39,7 +39,7 @@ typedef enum FqGameMode {
     FQ_MODE_INVENTORY_PAUSE = 6
 } FqGameMode;
 
-/* Heuristic + ROM-aware tile surface classification for Octopath-style HD-2D extrusion. */
+/* Heuristic + ROM-aware tile surface classification for 2.5D extrusion. */
 typedef enum FqTileClass {
     FQ_TILE_GROUND     = 0, /* Flat road, grass, sewer floor */
     FQ_TILE_LOW_PROP   = 1, /* Curbs, low shrubs, grates, small details */
@@ -138,7 +138,7 @@ typedef struct FqFrameSnapshot {
     uint8_t      sprite_16px;
     uint8_t      ppu_mask;
     uint8_t      reserved;
-    /* Extended tile grid centered around current playfield for HD-2D & Ultrawide (up to 32:9).
+    /* Extended tile grid centered around current playfield for 2.5D & Ultrawide (up to 32:9).
      * Origin in world tile coords is (ext_origin_tile_x, ext_origin_tile_y).
      * Native 32x30 viewport starts at column (FQ_EXT_GRID_W - 32)/2 = 26, row 2. */
     int32_t      ext_origin_tile_x;

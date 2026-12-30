@@ -89,7 +89,7 @@ static uint16_t fq_resolve_abs_chr_tile(uint16_t pattern_table, uint8_t tile_id)
     return (uint16_t)(byte_off >> 4);
 }
 
-/* Classify Fester's Quest tiles for Octopath-style 2.5D height & PBR response. */
+/* Classify Fester's Quest tiles for 2.5D height & PBR response. */
 static uint8_t fq_classify_tile(uint8_t mode, uint8_t raw_tile, uint8_t palette_idx)
 {
     if (mode == FQ_MODE_INVENTORY_PAUSE || mode == FQ_MODE_TITLE_OR_INTRO) {
@@ -199,7 +199,7 @@ static uint8_t fq_detect_game_mode(const FqFrameSnapshot *snap, uint8_t *out_hea
     }
 
     /* Strict CHR-bank whitelist for Fester's Quest (32 x 4KB CHR banks):
-     * ONLY 4 BG CHR banks belong to the 3 scrolling HD-2D world maps:
+     * ONLY 4 BG CHR banks belong to the 3 scrolling 2.5D world maps:
      *   - 0x00000, 0x01000 (CHR 0/1): Overworld (PRG Bank 0)
      *   - 0x03000 (CHR 3): Sewers (PRG Bank 1)
      *   - 0x04000 (CHR 4): Alien Spaceship / UFO (PRG Bank 2)
