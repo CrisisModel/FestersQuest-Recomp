@@ -60,25 +60,25 @@ AFQWorldRendererActor::AFQWorldRendererActor()
 	Faithful2DWidePlaneMesh->SetCastShadow(false);
 	Faithful2DWidePlaneMesh->bUseAsyncCooking = false;
 
-	// Balanced Octopath-style lighting coming from the WEST (matching Fester's Quest's painted east-side shadows!)
-	// Coordinate frame: +X=North, -X=South, -Y=West, +Y=East, +Z=Up -> Yaw +82 deg shines West->East (+Y) with subtle south graze.
+	// High 11:00 AM western overhead sunlight (Pitch -70 deg, Yaw +90 deg -> 20 deg off zenith from due West!):
+	// Casts short, grounded eastward shadows directly beneath/beside sprites, houses, walls & props without long low-sun streaks.
 	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));
 	MoonLight->SetupAttachment(Root);
-	MoonLight->SetRelativeRotation(FRotator(-50.0f, 82.0f, 0.0f));
-	MoonLight->SetIntensity(2.30f);
-	MoonLight->SetLightColor(FLinearColor(0.97f, 0.98f, 1.0f));
+	MoonLight->SetRelativeRotation(FRotator(-70.0f, 90.0f, 0.0f));
+	MoonLight->SetIntensity(2.05f);
+	MoonLight->SetLightColor(FLinearColor(0.98f, 0.99f, 1.0f));
 	MoonLight->SetCastShadows(true);
 	MoonLight->DynamicShadowDistanceMovableLight = 5800.0f;
 	MoonLight->DynamicShadowCascades = 2;
 	MoonLight->ShadowBias = 0.45f;
 	MoonLight->ShadowSlopeBias = 0.65f;
 
-	// Cool twilight sky/bounce fill from opposite East-South side so eastern cast shadows stay readable, never crushed black
+	// Soft overhead-south sky bounce fill so strictly vertical South/East faces stay subtly readable while preserving crisp West->East contrast
 	FillLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("FillLight"));
 	FillLight->SetupAttachment(Root);
-	FillLight->SetRelativeRotation(FRotator(-62.0f, -84.0f, 0.0f));
-	FillLight->SetIntensity(0.88f);
-	FillLight->SetLightColor(FLinearColor(0.76f, 0.83f, 0.98f));
+	FillLight->SetRelativeRotation(FRotator(-62.0f, -35.0f, 0.0f));
+	FillLight->SetIntensity(0.66f);
+	FillLight->SetLightColor(FLinearColor(0.78f, 0.84f, 0.98f));
 	FillLight->SetCastShadows(false);
 
 	// Grounded warm lantern + punchy muzzle flash (shadowless so moving never strobes wall shadows)
@@ -368,8 +368,8 @@ void AFQWorldRendererActor::RefreshFromSnapshot(const FqFrameSnapshot& Snapshot,
 
 	if (bUseHD2D)
 	{
-		MoonLight->SetIntensity(Snapshot.game.mode == FQ_MODE_SEWER ? 2.15f : 2.30f);
-		FillLight->SetIntensity(Snapshot.game.mode == FQ_MODE_SEWER ? 0.80f : 0.88f);
+		MoonLight->SetIntensity(Snapshot.game.mode == FQ_MODE_SEWER ? 1.92f : 2.05f);
+		FillLight->SetIntensity(Snapshot.game.mode == FQ_MODE_SEWER ? 0.60f : 0.66f);
 		AtmosphereFog->SetFogDensity(Snapshot.game.mode == FQ_MODE_SEWER ? 0.0011f : 0.0007f);
 	}
 	else
@@ -432,8 +432,8 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 	const int32 BgOffset = (Snapshot.bg_table != 0) ? 256 : 0;
 	const uint32 BgChrBase = Snapshot.chr_bank_offsets[Snapshot.bg_table ? 4 : 0];
-	const bool bOverworldDualChr = (Snapshot.game.mode == FQ_MODE_OVERWORLD) &&
-	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
+	const bool bOverworldDualChr = (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
+	const int32 BaseBg0 = bOverworldDualChr ? 0 : BgOffset;
 	auto GetBgTileSlot = [&](const FqTileCell& InCell) -> int32
 	{
 		return bOverworldDualChr ? (static_cast<int32>(InCell.abs_chr_tile) & 511) : (BgOffset + InCell.raw_tile);
@@ -445,8 +445,8 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 	// Precompute clean flat grass UV (for ground under alpha-masked trees & 3D kiosks) and dark apron UV
 	FVector2D DarkGroundUVMin, DarkGroundUVMax, GrassUVMin, GrassUVMax;
-	GetAtlasTileUV(BgOffset + 0x01, 0, DarkGroundUVMin, DarkGroundUVMax);
-	GetAtlasTileUV(BgOffset + 0x02, 2, GrassUVMin, GrassUVMax);
+	GetAtlasTileUV(BaseBg0 + 0x01, 0, DarkGroundUVMin, DarkGroundUVMax);
+	GetAtlasTileUV(BaseBg0 + 0x02, 2, GrassUVMin, GrassUVMax);
 	const FLinearColor UnexploredTint(0.035f, 0.042f, 0.065f, 1.0f);
 
 	// Seamless dark midnight ground apron beneath deep sewer water (-24 cm) and extended horizon
@@ -509,11 +509,11 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 			const float FadeBL = ComputeBorderFade(BotX, LeftY);
 			const float EdgeFade = 0.25f * (FadeTL + FadeTR + FadeBR + FadeBL);
 
-			// Western-lit directional shading for vertical facades:
-			// West faces (-Y) catch warm western key light; South faces (-X) are neutral; East faces (+Y) sit in cool shadow!
-			const FLinearColor WestWallTint (EdgeFade * 0.94f, EdgeFade * 0.94f, EdgeFade * 0.92f, 1.0f);
-			const FLinearColor SouthWallTint(EdgeFade * 0.80f, EdgeFade * 0.82f, EdgeFade * 0.88f, 1.0f);
-			const FLinearColor EastWallTint (EdgeFade * 0.56f, EdgeFade * 0.60f, EdgeFade * 0.72f, 1.0f);
+			// Due-West 45-deg directional shading for vertical facades:
+			// West faces (-Y) catch full direct western light; South faces (-X) are soft neutral; East faces (+Y) sit in deep cool shadow!
+			const FLinearColor WestWallTint (EdgeFade * 0.98f, EdgeFade * 0.98f, EdgeFade * 0.96f, 1.0f);
+			const FLinearColor SouthWallTint(EdgeFade * 0.92f, EdgeFade * 0.93f, EdgeFade * 0.96f, 1.0f);
+			const FLinearColor EastWallTint (EdgeFade * 0.68f, EdgeFade * 0.72f, EdgeFade * 0.82f, 1.0f);
 
 			// 1. ORGANIC ALPHA-MASKED TREES & BUSHES (ZERO square cube edges or rectangular wall shadows!)
 			if (Cell.tile_class == FQ_TILE_TREE)
@@ -754,7 +754,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 				// Back roof wall on Row 0 + closed 3D wooden left (West-lit!) & right (East-shaded!) side panels
 				FVector2D WoodUVMin, WoodUVMax;
-				GetAtlasTileUV(BgOffset + 0x6B, 0, WoodUVMin, WoodUVMax);
+				GetAtlasTileUV(BaseBg0 + 0x6B, 0, WoodUVMin, WoodUVMax);
 				const FLinearColor KioskWestTint(EdgeFade * 0.78f, EdgeFade * 0.70f, EdgeFade * 0.58f, 1.0f);
 				const FLinearColor KioskEastTint(EdgeFade * 0.38f, EdgeFade * 0.34f, EdgeFade * 0.32f, 1.0f);
 
@@ -981,19 +981,19 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const bool bIsBrickBase = (Part == 0 && TileRow >= FacTiles - 2);
 				if (bIsBrickBase)
 				{
-					GetAtlasTileUV(BgOffset + 0xA8, 0, SideUVMin, SideUVMax); // Brick foundation
+					GetAtlasTileUV(BaseBg0 + 0xA8, 0, SideUVMin, SideUVMax); // Brick foundation
 				}
 				else if (Arch == 0)
 				{
-					GetAtlasTileUV(BgOffset + 0x9C, 0, SideUVMin, SideUVMax); // Brown wooden clapboard
+					GetAtlasTileUV(BaseBg0 + 0x9C, 0, SideUVMin, SideUVMax); // Brown wooden clapboard
 				}
 				else if (Arch == 1)
 				{
-					GetAtlasTileUV(BgOffset + 0x9C, 3, SideUVMin, SideUVMax); // Grey manor clapboard
+					GetAtlasTileUV(BaseBg0 + 0x9C, 3, SideUVMin, SideUVMax); // Grey manor clapboard
 				}
 				else
 				{
-					GetAtlasTileUV(BgOffset + 0x02, 3, SideUVMin, SideUVMax); // Smooth grey concrete
+					GetAtlasTileUV(BaseBg0 + 0x02, 3, SideUVMin, SideUVMax); // Smooth grey concrete
 				}
 
 				const FLinearColor HouseWestTint = (Arch == 0)
@@ -1304,7 +1304,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 				// Seamless flat asphalt road (Col 0 = Tile 01, Col 1 = Tile 13 road edge) underneath at Z = 0 cm
 				FVector2D RoadUVMin, RoadUVMax;
-				GetAtlasTileUV(BgOffset + (bIsRightCol ? 0x13 : 0x01), 3, RoadUVMin, RoadUVMax);
+				GetAtlasTileUV(BaseBg0 + (bIsRightCol ? 0x13 : 0x01), 3, RoadUVMin, RoadUVMax);
 				AppendQuad(
 					TileVerts, TileTris, TileNormals, TileUVs, TileColors,
 					FVector(TopX, LeftY,  0.0f),
@@ -1322,7 +1322,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				FVector2D UVMin, UVMax;
 				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 				FVector2D MetalUVMin, MetalUVMax;
-				GetAtlasTileUV(BgOffset + 0x01, 3, MetalUVMin, MetalUVMax); // Clean uniform dark-grey steel
+				GetAtlasTileUV(BaseBg0 + 0x01, 3, MetalUVMin, MetalUVMax); // Clean uniform dark-grey steel
 
 				// Steep upright elevation profile: Z = 0 cm at pedestal base (Row 5 BotX) -> 96 cm at signal top (Row 0 TopX)
 				const float TopZ = static_cast<float>(6 - LocalRow) * 16.0f;

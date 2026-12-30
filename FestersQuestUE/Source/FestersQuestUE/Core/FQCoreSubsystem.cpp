@@ -640,8 +640,7 @@ void UFQCoreSubsystem::RebuildFaithful2DWideTexture()
 	// Pass 1: Pixel-exact extended background tiles (zero 3D effects, zero tile seams, full authentic NES palette!)
 	const int32 BgOffset = (LatestSnapshot->bg_table != 0) ? 256 : 0;
 	const uint32 BgChrBase = LatestSnapshot->chr_bank_offsets[LatestSnapshot->bg_table ? 4 : 0];
-	const bool bOverworldDualChr = (LatestSnapshot->game.mode == FQ_MODE_OVERWORLD) &&
-	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
+	const bool bOverworldDualChr = (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
 	const int32 FineX = LatestSnapshot->fine_scroll_x;
 	const int32 FineY = LatestSnapshot->fine_scroll_y;
 	const int32 MinGy = FMath::Max(0, FQ_EXT_PAD_TOP);
@@ -778,11 +777,15 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 {
 	if (!LiveChrAtlasTexture || !bSnapshotValid) return;
 
-	const bool bBanksChanged = (FMemory::Memcmp(CachedChrBanks, LatestSnapshot->chr_bank_offsets, sizeof(CachedChrBanks)) != 0);
-	const bool bPalChanged   = (FMemory::Memcmp(CachedPaletteRam, LatestSnapshot->palette_ram, sizeof(CachedPaletteRam)) != 0);
-	const bool bFilterChanged = (CachedAtlasFilter != Settings.FilterPreset);
+	const uint32 BgChrBase = LatestSnapshot->chr_bank_offsets[LatestSnapshot->bg_table ? 4 : 0];
+	const bool bOverworldDualChr = (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
 
-	if (!bAtlasDirty && !bBanksChanged && !bPalChanged && !bFilterChanged)
+	const bool bBanksChanged    = (FMemory::Memcmp(CachedChrBanks, LatestSnapshot->chr_bank_offsets, sizeof(CachedChrBanks)) != 0);
+	const bool bPalChanged      = (FMemory::Memcmp(CachedPaletteRam, LatestSnapshot->palette_ram, sizeof(CachedPaletteRam)) != 0);
+	const bool bFilterChanged   = (CachedAtlasFilter != Settings.FilterPreset);
+	const bool bDualModeChanged = (bOverworldDualChr != bCachedOverworldDualChr);
+
+	if (!bAtlasDirty && !bBanksChanged && !bPalChanged && !bFilterChanged && !bDualModeChanged)
 	{
 		return;
 	}
@@ -794,6 +797,7 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 	FMemory::Memcpy(CachedChrBanks, LatestSnapshot->chr_bank_offsets, sizeof(CachedChrBanks));
 	FMemory::Memcpy(CachedPaletteRam, LatestSnapshot->palette_ram, sizeof(CachedPaletteRam));
 	CachedAtlasFilter = Settings.FilterPreset;
+	bCachedOverworldDualChr = bOverworldDualChr;
 	bAtlasDirty = false;
 
 	// Decode all 512 currently mapped CHR tiles ($0000..$1FFF) into 4x2 palette quadrants (2048x512):
@@ -805,9 +809,6 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 	constexpr int32 Pad = 4;
 	uint32* BaseDst = AtlasScratchBase.GetData();
 	const uint32 UniversalBg = LatestSnapshot->palette_argb[0] | 0xFF000000u;
-	const uint32 BgChrBase = LatestSnapshot->chr_bank_offsets[LatestSnapshot->bg_table ? 4 : 0];
-	const bool bOverworldDualChr = (LatestSnapshot->game.mode == FQ_MODE_OVERWORLD) &&
-	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
 
 	for (int32 PalSet = 0; PalSet < 8; ++PalSet)
 	{

@@ -137,6 +137,7 @@ private:
 	uint32 CachedChrBanks[8] = {0};
 	uint8  CachedPaletteRam[32] = {0};
 	EFQFilterPreset CachedAtlasFilter = EFQFilterPreset::CrispPixel;
+	bool bCachedOverworldDualChr = false;
 	bool bAtlasDirty = true;
 
 	// Lock-free single-producer / single-consumer ring buffer for 48 kHz mono PCM
