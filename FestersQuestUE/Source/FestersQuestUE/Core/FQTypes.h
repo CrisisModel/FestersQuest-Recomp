@@ -59,6 +59,10 @@ struct FFQSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual")
 	EFQAspectMode AspectMode = EFQAspectMode::AutoUltrawide;
 
+	/** Scale multiplier for the top-left vanilla HEALTH HUD in 2.5D / Wide modes (0.5x .. 3.0x). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visual", meta = (ClampMin = "0.5", ClampMax = "3.0"))
+	float HudScale = 1.0f;
+
 	/** Fixes the NES 8-sprites-per-scanline flicker limit (ON by default). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Gameplay")
 	bool bFixSpriteFlicker = true;

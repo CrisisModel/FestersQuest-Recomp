@@ -11,6 +11,7 @@ namespace FestersQuestSetup
         public double CameraTiltDegrees { get; set; } = 13.5;    // 0.0 .. 35.0
         public int FilterPreset { get; set; } = 0;               // 0..5
         public int AspectMode { get; set; } = 0;                 // 0..4
+        public double HudScale { get; set; } = 1.0;              // 0.50 .. 3.00
         public bool FixSpriteFlicker { get; set; } = true;
         public bool ExpandedUltrawideCulling { get; set; } = false;
         public int TurboRate { get; set; } = 4;                  // 0=Off, 1=10Hz, 2=15Hz, 3=20Hz, 4=30Hz
@@ -57,6 +58,10 @@ namespace FestersQuestSetup
                         case "aspectmode":
                             if (int.TryParse(val, out int am)) s.AspectMode = Math.Max(0, Math.Min(4, am));
                             break;
+                        case "hudscale":
+                            if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out double hs))
+                                s.HudScale = Math.Max(0.5, Math.Min(3.0, hs));
+                            break;
                         case "fixspriteflicker":
                             if (int.TryParse(val, out int sf)) s.FixSpriteFlicker = sf != 0;
                             break;
@@ -97,6 +102,7 @@ namespace FestersQuestSetup
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "CameraTiltDegrees={0:0.0}", CameraTiltDegrees));
             sb.AppendLine($"FilterPreset={FilterPreset}");
             sb.AppendLine($"AspectMode={AspectMode}");
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "HudScale={0:0.00}", HudScale));
             sb.AppendLine($"FixSpriteFlicker={(FixSpriteFlicker ? 1 : 0)}");
             sb.AppendLine($"ExpandedUltrawideCulling={(ExpandedUltrawideCulling ? 1 : 0)}");
             sb.AppendLine($"TurboRate={TurboRate}");

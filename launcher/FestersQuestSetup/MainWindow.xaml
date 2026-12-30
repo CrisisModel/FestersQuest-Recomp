@@ -418,13 +418,19 @@
                         </ComboBox>
 
                         <TextBlock Text="Aspect Ratio / Ultrawide" FontSize="12" Foreground="{StaticResource MutedText}" Margin="0,0,0,5"/>
-                        <ComboBox x:Name="CmbAspect">
+                        <ComboBox x:Name="CmbAspect" Margin="0,0,0,14">
                             <ComboBoxItem Content="Auto (Up to 32:9 Ultrawide)"/>
                             <ComboBoxItem Content="Classic 4:3"/>
                             <ComboBoxItem Content="Widescreen 16:9"/>
                             <ComboBoxItem Content="Ultrawide 21:9"/>
                             <ComboBoxItem Content="Super Ultrawide 32:9"/>
                         </ComboBox>
+
+                        <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Left" Text="Health HUD Scale (2.5D)" FontSize="12" Foreground="{StaticResource MutedText}"/>
+                            <TextBlock x:Name="TxtHudScaleReadout" DockPanel.Dock="Right" Text="1.00x" FontSize="12" FontWeight="Bold" Foreground="{StaticResource GoldAccent}"/>
+                        </DockPanel>
+                        <Slider x:Name="SldHudScale" Minimum="0.5" Maximum="3.0" TickFrequency="0.25" IsSnapToTickEnabled="True" Value="1.0"/>
                     </StackPanel>
                 </Border>
 

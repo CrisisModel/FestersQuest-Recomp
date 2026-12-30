@@ -197,6 +197,7 @@ void UFQCoreSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	FMemory::Memzero(LatestSnapshot.Get(), sizeof(FqFrameSnapshot));
 #if PLATFORM_ANDROID || PLATFORM_IOS
 	Settings.bShowTouchControls = true;
+	Settings.HudScale = 1.25f;
 #endif
 	LoadSettingsFromIni();
 	if (EnsureCoreLibraryLoaded())
@@ -342,6 +343,10 @@ void UFQCoreSubsystem::ParseSettingsLines(const TArray<FString>& Lines)
 		{
 			Settings.AspectMode = static_cast<EFQAspectMode>(FMath::Clamp(FCString::Atoi(*Val), 0, 4));
 		}
+		else if (Key.Equals(TEXT("HudScale"), ESearchCase::IgnoreCase))
+		{
+			Settings.HudScale = FMath::Clamp(FCString::Atof(*Val), 0.5f, 3.0f);
+		}
 		else if (Key.Equals(TEXT("FixSpriteFlicker"), ESearchCase::IgnoreCase))
 		{
 			Settings.bFixSpriteFlicker = (FCString::Atoi(*Val) != 0);
@@ -416,6 +421,7 @@ void UFQCoreSubsystem::SaveSettingsToIni() const
 		TEXT("CameraTiltDegrees=%.1f\r\n")
 		TEXT("FilterPreset=%d\r\n")
 		TEXT("AspectMode=%d\r\n")
+		TEXT("HudScale=%.2f\r\n")
 		TEXT("FixSpriteFlicker=%d\r\n")
 		TEXT("ExpandedUltrawideCulling=%d\r\n")
 		TEXT("TurboRate=%d\r\n")
@@ -428,6 +434,7 @@ void UFQCoreSubsystem::SaveSettingsToIni() const
 		Settings.CameraTiltDegrees,
 		static_cast<int32>(Settings.FilterPreset),
 		static_cast<int32>(Settings.AspectMode),
+		FMath::Clamp(Settings.HudScale, 0.5f, 3.0f),
 		Settings.bFixSpriteFlicker ? 1 : 0,
 		Settings.bExpandedUltrawideCulling ? 1 : 0,
 		static_cast<int32>(Settings.TurboRate),

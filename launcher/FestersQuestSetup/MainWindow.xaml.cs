@@ -81,6 +81,7 @@ namespace FestersQuestSetup
             SldTilt.ValueChanged += (_, __) => OnSettingsControlChanged();
             CmbFilter.SelectionChanged += (_, __) => OnSettingsControlChanged();
             CmbAspect.SelectionChanged += (_, __) => OnSettingsControlChanged();
+            SldHudScale.ValueChanged += (_, __) => OnSettingsControlChanged();
             TglFlicker.Checked += (_, __) => OnSettingsControlChanged();
             TglFlicker.Unchecked += (_, __) => OnSettingsControlChanged();
             TglCulling.Checked += (_, __) => OnSettingsControlChanged();
@@ -310,6 +311,7 @@ namespace FestersQuestSetup
                 SldTilt.Value = s.CameraTiltDegrees;
                 CmbFilter.SelectedIndex = Math.Max(0, Math.Min(5, s.FilterPreset));
                 CmbAspect.SelectedIndex = Math.Max(0, Math.Min(4, s.AspectMode));
+                SldHudScale.Value = Math.Max(0.5, Math.Min(3.0, s.HudScale));
                 TglFlicker.IsChecked = s.FixSpriteFlicker;
                 TglCulling.IsChecked = s.ExpandedUltrawideCulling;
                 CmbTurbo.SelectedIndex = Math.Max(0, Math.Min(4, s.TurboRate));
@@ -329,6 +331,7 @@ namespace FestersQuestSetup
                 CameraTiltDegrees = Math.Round(SldTilt.Value * 2.0) / 2.0,
                 FilterPreset = Math.Max(0, CmbFilter.SelectedIndex),
                 AspectMode = Math.Max(0, CmbAspect.SelectedIndex),
+                HudScale = Math.Round(SldHudScale.Value * 4.0) / 4.0,
                 FixSpriteFlicker = TglFlicker.IsChecked == true,
                 ExpandedUltrawideCulling = TglCulling.IsChecked == true,
                 TurboRate = Math.Max(0, CmbTurbo.SelectedIndex),
@@ -347,6 +350,8 @@ namespace FestersQuestSetup
             if (is2D) TxtTiltReadout.Text = "Disabled (Faithful 2D)";
             else if (tilt <= 0.05) TxtTiltReadout.Text = "0.0° (Faithful 2D)";
             else TxtTiltReadout.Text = string.Format(CultureInfo.InvariantCulture, "{0:0.0}°", tilt);
+            double hud = Math.Round(SldHudScale.Value * 4.0) / 4.0;
+            TxtHudScaleReadout.Text = string.Format(CultureInfo.InvariantCulture, "{0:0.00}x", hud);
         }
 
         private void OnSettingsControlChanged()
@@ -371,6 +376,7 @@ namespace FestersQuestSetup
                 SldTilt.Value = def.CameraTiltDegrees;
                 CmbFilter.SelectedIndex = def.FilterPreset;
                 CmbAspect.SelectedIndex = def.AspectMode;
+                SldHudScale.Value = def.HudScale;
                 TglFlicker.IsChecked = def.FixSpriteFlicker;
                 TglCulling.IsChecked = def.ExpandedUltrawideCulling;
                 CmbTurbo.SelectedIndex = def.TurboRate;

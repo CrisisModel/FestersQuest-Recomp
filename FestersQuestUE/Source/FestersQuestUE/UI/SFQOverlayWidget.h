@@ -48,13 +48,18 @@ public:
 	/** Navigate and activate Settings Menu items via Gamepad/Steam Controller or Keyboard. */
 	void NavigateMenu(int32 DeltaRow, int32 DeltaAdjust, bool bActivate);
 
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
+
 private:
-	static constexpr int32 NumMenuRows = 13;
+	static constexpr int32 NumMenuRows = 14;
 	void ActivateRow(int32 RowIndex, int32 DeltaAdjust);
+	float ComputeMenuUiScale() const;
+	float ComputeChromeUiScale() const;
 	FSlateColor GetRowLabelColor(int32 RowIndex) const;
 	FText GetRowLabelText(int32 RowIndex, const FString& BaseLabel) const;
 
 	FText GetTiltValueText() const;
+	FText GetHudScaleText() const;
 	FText GetVisualModeText() const;
 	FText GetFilterText() const;
 	FText GetAspectText() const;
@@ -78,4 +83,5 @@ private:
 	FString ToastText;
 	FString ErrorMessage;
 	FSlateBrush VanillaHudBrush;
+	FVector2D CachedViewportLocalSize = FVector2D(1280.0f, 720.0f);
 };

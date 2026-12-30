@@ -8,6 +8,7 @@
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/SBoxPanel.h"
@@ -345,22 +346,27 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 	OnCloseMenu       = InArgs._OnCloseMenu;
 	OnToggleMenu      = InArgs._OnToggleMenu;
 
-	auto MakeRow = [this](int32 RowIdx, const FString& Label, TSharedRef<SWidget> Control) -> TSharedRef<SWidget>
+	const FSlateFontInfo HeaderFont = FCoreStyle::GetDefaultFontStyle("Bold", 13);
+	const FSlateFontInfo LabelFont  = FCoreStyle::GetDefaultFontStyle("Regular", 11);
+	const FSlateFontInfo NoteFont   = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+
+	auto MakeRow = [this, LabelFont](int32 RowIdx, const FString& Label, TSharedRef<SWidget> Control) -> TSharedRef<SWidget>
 	{
 		return SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot()
 			.FillWidth(0.55f)
 			.VAlign(VAlign_Center)
-			.Padding(0.0f, 4.0f)
+			.Padding(0.0f, 5.0f)
 			[
 				SNew(STextBlock)
+				.Font(LabelFont)
 				.Text_Lambda([this, RowIdx, Label]() { return GetRowLabelText(RowIdx, Label); })
 				.ColorAndOpacity_Lambda([this, RowIdx]() { return GetRowLabelColor(RowIdx); })
 			]
 			+ SHorizontalBox::Slot()
 			.FillWidth(0.45f)
 			.VAlign(VAlign_Center)
-			.Padding(8.0f, 4.0f, 0.0f, 4.0f)
+			.Padding(10.0f, 5.0f, 0.0f, 5.0f)
 			[
 				Control
 			];
@@ -374,14 +380,15 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 	[
 		SNew(SOverlay)
 
-		// 1. Ultrawide-Anchored Top-Left Vanilla NES HEALTH HUD (pixel-exact live CHR sprites, no fake text/box!)
+		// 1. Ultrawide-Anchored Top-Left Vanilla NES HEALTH HUD (scalable via Settings.HudScale!)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Left)
 		.VAlign(VAlign_Top)
 		.Padding(28.0f, 22.0f)
 		[
-			SNew(SImage)
-			.Image(&VanillaHudBrush)
+			SNew(SBox)
+			.WidthOverride_Lambda([this]() { return 448.0f * FMath::Clamp(CachedSettings.HudScale, 0.5f, 3.0f); })
+			.HeightOverride_Lambda([this]() { return 56.0f * FMath::Clamp(CachedSettings.HudScale, 0.5f, 3.0f); })
 			.Visibility_Lambda([this]()
 			{
 				const bool bPlay = (GameMode == FQ_MODE_OVERWORLD || GameMode == FQ_MODE_SEWER);
@@ -390,53 +397,64 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 				return (!bUsingClassic4x3Framebuffer && VanillaHudBrush.GetResourceObject() != nullptr)
 					? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 			})
+			[
+				SNew(SImage)
+				.Image(&VanillaHudBrush)
+			]
 		]
 
-		// 2. Subtle Top-Right Live Toast + Compact Menu Tap Button (when touch controls are enabled or on Android)
+		// 2. Subtle Top-Right Live Toast + Compact Menu Tap Button (dynamically scaled for screen size)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Top)
 		.Padding(20.0f, 16.0f)
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(0.0f, 0.0f, 10.0f, 0.0f)
+			SNew(SDPIScaler)
+			.DPIScale_Lambda([this]() { return ComputeChromeUiScale(); })
 			[
-				SNew(SBorder)
-				.Visibility_Lambda([this]() { return ToastText.IsEmpty() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
-				.BorderBackgroundColor(FLinearColor(0.05f, 0.06f, 0.12f, 0.78f))
-				.Padding(FMargin(12.0f, 6.0f))
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(0.0f, 0.0f, 10.0f, 0.0f)
 				[
-					SNew(STextBlock)
-					.Text_Lambda([this]() { return FText::FromString(ToastText); })
-					.ColorAndOpacity(FLinearColor(0.82f, 0.92f, 1.0f))
+					SNew(SBorder)
+					.Visibility_Lambda([this]() { return ToastText.IsEmpty() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+					.BorderBackgroundColor(FLinearColor(0.05f, 0.06f, 0.12f, 0.78f))
+					.Padding(FMargin(12.0f, 6.0f))
+					[
+						SNew(STextBlock)
+						.Font(LabelFont)
+						.Text_Lambda([this]() { return FText::FromString(ToastText); })
+						.ColorAndOpacity(FLinearColor(0.82f, 0.92f, 1.0f))
+					]
 				]
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			[
-				SNew(SButton)
-				.Visibility_Lambda([this]()
-				{
-#if PLATFORM_ANDROID || PLATFORM_IOS
-					return bShowMenu ? EVisibility::Collapsed : EVisibility::Visible;
-#else
-					return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
-#endif
-				})
-				.ButtonColorAndOpacity(FLinearColor(0.10f, 0.14f, 0.24f, 0.65f))
-				.OnClicked_Lambda([this]()
-				{
-					OnToggleMenu.ExecuteIfBound();
-					return FReply::Handled();
-				})
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
 				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("MENU")))
-					.ColorAndOpacity(FLinearColor(0.96f, 0.88f, 0.50f))
+					SNew(SButton)
+					.ContentPadding(FMargin(14.0f, 8.0f))
+					.Visibility_Lambda([this]()
+					{
+#if PLATFORM_ANDROID || PLATFORM_IOS
+						return bShowMenu ? EVisibility::Collapsed : EVisibility::Visible;
+#else
+						return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+#endif
+					})
+					.ButtonColorAndOpacity(FLinearColor(0.10f, 0.14f, 0.24f, 0.72f))
+					.OnClicked_Lambda([this]()
+					{
+						OnToggleMenu.ExecuteIfBound();
+						return FReply::Handled();
+					})
+					[
+						SNew(STextBlock)
+						.Font(HeaderFont)
+						.Text(FText::FromString(TEXT("MENU")))
+						.ColorAndOpacity(FLinearColor(0.96f, 0.88f, 0.50f))
+					]
 				]
 			]
 		]
@@ -446,14 +464,19 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
 		[
-			SNew(SBorder)
-			.Visibility_Lambda([this]() { return (!ErrorMessage.IsEmpty() && !bShowMenu) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-			.BorderBackgroundColor(FLinearColor(0.18f, 0.05f, 0.06f, 0.94f))
-			.Padding(FMargin(24.0f, 18.0f))
+			SNew(SDPIScaler)
+			.DPIScale_Lambda([this]() { return ComputeChromeUiScale(); })
 			[
-				SNew(STextBlock)
-				.Text_Lambda([this]() { return FText::FromString(ErrorMessage); })
-				.ColorAndOpacity(FLinearColor(1.0f, 0.84f, 0.84f))
+				SNew(SBorder)
+				.Visibility_Lambda([this]() { return (!ErrorMessage.IsEmpty() && !bShowMenu) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+				.BorderBackgroundColor(FLinearColor(0.18f, 0.05f, 0.06f, 0.94f))
+				.Padding(FMargin(24.0f, 18.0f))
+				[
+					SNew(STextBlock)
+					.Font(LabelFont)
+					.Text_Lambda([this]() { return FText::FromString(ErrorMessage); })
+					.ColorAndOpacity(FLinearColor(1.0f, 0.84f, 0.84f))
+				]
 			]
 		]
 
@@ -469,34 +492,42 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 			})
 		]
 
-		// 3. Full Interactive Settings Overlay (F1 / Esc / Guide / Menu Tap)
+		// 3. Full Interactive Settings Overlay (dynamically scaled to screen resolution via SDPIScaler!)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
-		.Padding(FMargin(16.0f, 16.0f))
+		.Padding(FMargin(12.0f, 12.0f))
 		[
-			SNew(SBorder)
-			.Visibility_Lambda([this]() { return bShowMenu ? EVisibility::Visible : EVisibility::Collapsed; })
-			.BorderBackgroundColor(FLinearColor(0.04f, 0.05f, 0.09f, 0.94f))
-			.Padding(FMargin(24.0f, 18.0f))
+			SNew(SDPIScaler)
+			.DPIScale_Lambda([this]() { return ComputeMenuUiScale(); })
 			[
-				SNew(SBox)
-				.MinDesiredWidth(540.0f)
-				.MaxDesiredHeight(620.0f)
+				SNew(SBorder)
+				.Visibility_Lambda([this]() { return bShowMenu ? EVisibility::Visible : EVisibility::Collapsed; })
+				.BorderBackgroundColor(FLinearColor(0.04f, 0.05f, 0.09f, 0.95f))
+				.Padding(FMargin(24.0f, 18.0f))
 				[
-					SNew(SScrollBox)
-					+ SScrollBox::Slot()
+					SNew(SBox)
+					.MinDesiredWidth(580.0f)
+					.MaxDesiredHeight_Lambda([this]()
+					{
+						const float Scale = FMath::Max(0.5f, ComputeMenuUiScale());
+						return FMath::Max(320.0f, (CachedViewportLocalSize.Y * 0.88f) / Scale - 44.0f);
+					})
 					[
-						SNew(SVerticalBox)
+						SNew(SScrollBox)
+						+ SScrollBox::Slot()
+						[
+							SNew(SVerticalBox)
 
-					+ SVerticalBox::Slot()
-					.AutoHeight()
-					.Padding(0.0f, 0.0f, 0.0f, 12.0f)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("FESTER'S QUEST — 2.5D RECOMPILATION SETTINGS (F1 / ESC)")))
-						.ColorAndOpacity(FLinearColor(0.96f, 0.86f, 0.45f))
-					]
+							+ SVerticalBox::Slot()
+							.AutoHeight()
+							.Padding(0.0f, 0.0f, 0.0f, 12.0f)
+							[
+								SNew(STextBlock)
+								.Font(HeaderFont)
+								.Text(FText::FromString(TEXT("FESTER'S QUEST — 2.5D RECOMPILATION SETTINGS")))
+								.ColorAndOpacity(FLinearColor(0.96f, 0.86f, 0.45f))
+							]
 
 					// Row 0: Visual Mode
 					+ SVerticalBox::Slot().AutoHeight()
@@ -549,66 +580,90 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 							[ SNew(STextBlock).Text(this, &SFQOverlayWidget::GetAspectText) ])
 					]
 
-					// Row 4: Fix Sprite Flicker Limit
+					// Row 4: Health HUD Scale (2.5D / Wide Modes)
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(4, TEXT("Fix NES 8-Sprite Flicker Limit"),
+						MakeRow(4, TEXT("Health HUD Scale (2.5D)"),
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+							[
+								SNew(SSlider)
+								.MinValue(0.5f)
+								.MaxValue(3.0f)
+								.Value_Lambda([this]() { return FMath::Clamp(CachedSettings.HudScale, 0.5f, 3.0f); })
+								.OnValueChanged_Lambda([this](float Val)
+								{
+									SelectedRow = 4;
+									CachedSettings.HudScale = FMath::RoundToFloat(Val * 4.0f) * 0.25f;
+									NotifyChanged();
+								})
+							]
+							+ SHorizontalBox::Slot().AutoWidth().Padding(8.0f, 0.0f, 0.0f, 0.0f).VAlign(VAlign_Center)
+							[
+								SNew(STextBlock).Text(this, &SFQOverlayWidget::GetHudScaleText)
+							])
+					]
+
+					// Row 5: Fix Sprite Flicker Limit
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						MakeRow(5, TEXT("Fix NES 8-Sprite Flicker Limit"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 4; ActivateRow(4, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 5; ActivateRow(5, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bFixSpriteFlicker); }) ])
 					]
 
-					// Row 5: Optional Expanded Bullet/Enemy Culling
+					// Row 6: Optional Expanded Bullet/Enemy Culling
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(5, TEXT("Ultrawide Expanded Bullet/Enemy Culling"),
+						MakeRow(6, TEXT("Ultrawide Expanded Bullet/Enemy Culling"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 5; ActivateRow(5, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 6; ActivateRow(6, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bExpandedUltrawideCulling); }) ])
 					]
 
-					// Row 6: Turbo Fire Rate
+					// Row 7: Turbo Fire Rate
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(6, TEXT("Turbo Fire Rate (Hold C/Y/RB/R4)"),
+						MakeRow(7, TEXT("Turbo Fire Rate (Hold C/Y/RB/R4)"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 6; ActivateRow(6, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 7; ActivateRow(7, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text(this, &SFQOverlayWidget::GetTurboRateText) ])
 					]
 
-					// Row 7: Toggle Turbo B
+					// Row 8: Toggle Turbo B
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(7, TEXT("Turbo Toggle on Fire Button (F5 / L4)"),
+						MakeRow(8, TEXT("Turbo Toggle on Fire Button (F5 / L4)"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 7; ActivateRow(7, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 8; ActivateRow(8, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bTurboToggleB); }) ])
 					]
 
-					// Row 8: Steam Controller 2026 Gyro
+					// Row 9: Steam Controller 2026 Gyro
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(8, TEXT("Steam Controller 2026 Gyro Look"),
+						MakeRow(9, TEXT("Steam Controller 2026 Gyro Look"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 8; ActivateRow(8, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 9; ActivateRow(9, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bEnableSteamControllerGyro); }) ])
 					]
 
-					// Row 9: HD Haptics
+					// Row 10: HD Haptics
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(9, TEXT("Controller HD Haptics / Rumble"),
+						MakeRow(10, TEXT("Controller HD Haptics / Rumble"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 9; ActivateRow(9, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 10; ActivateRow(10, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bEnableHDHaptics); }) ])
 					]
 
-					// Row 10: On-Screen Touch Controls
+					// Row 11: On-Screen Touch Controls
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						MakeRow(10, TEXT("On-Screen Touch Controls"),
+						MakeRow(11, TEXT("On-Screen Touch Controls"),
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 10; ActivateRow(10, 1); return FReply::Handled(); })
+							.OnClicked_Lambda([this]() { SelectedRow = 11; ActivateRow(11, 1); return FReply::Handled(); })
 							[ SNew(STextBlock).Text_Lambda([this]() { return GetBoolLabel(CachedSettings.bShowTouchControls); }) ])
 					]
 
@@ -618,6 +673,7 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 					.Padding(0.0f, 10.0f, 0.0f, 4.0f)
 					[
 						SNew(STextBlock)
+						.Font(NoteFont)
 						.Text_Lambda([this]()
 						{
 							return FText::FromString(FString::Printf(TEXT("Controller: %s  |  No Save States (Authentic One-Life Run)"), *ControllerStatus));
@@ -629,42 +685,84 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 					.Padding(0.0f, 0.0f, 0.0f, 8.0f)
 					[
 						SNew(STextBlock)
+						.Font(NoteFont)
 						.Text(FText::FromString(TEXT("Controls: Pad A / Key X = Use Item  |  Pad X/B / Key Z = Shoot  |  Start / Enter = Inventory  |  D-Pad + A/Enter = Menu")))
 						.ColorAndOpacity(FLinearColor(0.75f, 0.78f, 0.86f))
 					]
 
-					// Row 11 & 12: Footer Action Buttons
+					// Row 12 & 13: Footer Action Buttons
 					+ SVerticalBox::Slot()
 					.AutoHeight()
-					.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+					.Padding(0.0f, 8.0f, 0.0f, 0.0f)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 12.0f, 0.0f)
 						[
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 11; ActivateRow(11, 1); return FReply::Handled(); })
+							.ContentPadding(FMargin(16.0f, 8.0f))
+							.OnClicked_Lambda([this]() { SelectedRow = 12; ActivateRow(12, 1); return FReply::Handled(); })
 							[
 								SNew(STextBlock)
-								.Text_Lambda([this]() { return GetRowLabelText(11, TEXT("Resume Game")); })
-								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(11); })
+								.Font(LabelFont)
+								.Text_Lambda([this]() { return GetRowLabelText(12, TEXT("Resume Game")); })
+								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(12); })
 							]
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							SNew(SButton)
-							.OnClicked_Lambda([this]() { SelectedRow = 12; ActivateRow(12, 1); return FReply::Handled(); })
+							.ContentPadding(FMargin(16.0f, 8.0f))
+							.OnClicked_Lambda([this]() { SelectedRow = 13; ActivateRow(13, 1); return FReply::Handled(); })
 							[
 								SNew(STextBlock)
-								.Text_Lambda([this]() { return GetRowLabelText(12, TEXT("Hard Reset Run (Ctrl+R)")); })
-								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(12); })
+								.Font(LabelFont)
+								.Text_Lambda([this]() { return GetRowLabelText(13, TEXT("Hard Reset Run (Ctrl+R)")); })
+								.ColorAndOpacity_Lambda([this]() { return GetRowLabelColor(13); })
 							]
 						]
 					]
 					]
 				]
 			]
+			]
 		]
 	];
+}
+
+void SFQOverlayWidget::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+	const FVector2D Size = AllottedGeometry.GetLocalSize();
+	if (Size.X >= 64.0f && Size.Y >= 64.0f)
+	{
+		CachedViewportLocalSize = Size;
+	}
+}
+
+float SFQOverlayWidget::ComputeMenuUiScale() const
+{
+	const float W = FMath::Max(CachedViewportLocalSize.X, 320.0f);
+	const float H = FMath::Max(CachedViewportLocalSize.Y, 240.0f);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	// Scale generously on Android phones/handhelds so every row & slider is comfortable to read and tap
+	const float ScaleW = (W * 0.90f) / 630.0f;
+	const float ScaleH = (H * 0.88f) / 560.0f;
+	return FMath::Clamp(FMath::Min(ScaleW, ScaleH), 1.15f, 2.75f);
+#else
+	const float ScaleW = (W * 0.84f) / 630.0f;
+	const float ScaleH = (H * 0.80f) / 560.0f;
+	return FMath::Clamp(FMath::Min(ScaleW, ScaleH), 1.05f, 2.10f);
+#endif
+}
+
+float SFQOverlayWidget::ComputeChromeUiScale() const
+{
+	const float H = FMath::Max(CachedViewportLocalSize.Y, 240.0f);
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	return FMath::Clamp(H / 640.0f, 1.25f, 2.15f);
+#else
+	return FMath::Clamp(H / 960.0f, 1.00f, 1.50f);
+#endif
 }
 
 void SFQOverlayWidget::UpdateLiveStatus(
@@ -735,7 +833,7 @@ void SFQOverlayWidget::NavigateMenu(int32 DeltaRow, int32 DeltaAdjust, bool bAct
 	if (DeltaAdjust != 0 || bActivate)
 	{
 		const int32 Step = (DeltaAdjust != 0) ? DeltaAdjust : 1;
-		if (bActivate || SelectedRow < 11)
+		if (bActivate || SelectedRow < 12)
 		{
 			ActivateRow(SelectedRow, Step);
 		}
@@ -769,42 +867,51 @@ void SFQOverlayWidget::ActivateRow(int32 RowIndex, int32 DeltaAdjust)
 		NotifyChanged();
 		break;
 	case 4:
-		CachedSettings.bFixSpriteFlicker = !CachedSettings.bFixSpriteFlicker;
+		CachedSettings.HudScale = FMath::Clamp(FMath::RoundToFloat((CachedSettings.HudScale + Dir * 0.25f) * 4.0f) * 0.25f, 0.5f, 3.0f);
 		NotifyChanged();
 		break;
 	case 5:
-		CachedSettings.bExpandedUltrawideCulling = !CachedSettings.bExpandedUltrawideCulling;
+		CachedSettings.bFixSpriteFlicker = !CachedSettings.bFixSpriteFlicker;
 		NotifyChanged();
 		break;
 	case 6:
-		CachedSettings.TurboRate = static_cast<EFQTurboRate>(((static_cast<int32>(CachedSettings.TurboRate) + Dir) % 5 + 5) % 5);
+		CachedSettings.bExpandedUltrawideCulling = !CachedSettings.bExpandedUltrawideCulling;
 		NotifyChanged();
 		break;
 	case 7:
-		CachedSettings.bTurboToggleB = !CachedSettings.bTurboToggleB;
+		CachedSettings.TurboRate = static_cast<EFQTurboRate>(((static_cast<int32>(CachedSettings.TurboRate) + Dir) % 5 + 5) % 5);
 		NotifyChanged();
 		break;
 	case 8:
-		CachedSettings.bEnableSteamControllerGyro = !CachedSettings.bEnableSteamControllerGyro;
+		CachedSettings.bTurboToggleB = !CachedSettings.bTurboToggleB;
 		NotifyChanged();
 		break;
 	case 9:
-		CachedSettings.bEnableHDHaptics = !CachedSettings.bEnableHDHaptics;
+		CachedSettings.bEnableSteamControllerGyro = !CachedSettings.bEnableSteamControllerGyro;
 		NotifyChanged();
 		break;
 	case 10:
-		CachedSettings.bShowTouchControls = !CachedSettings.bShowTouchControls;
+		CachedSettings.bEnableHDHaptics = !CachedSettings.bEnableHDHaptics;
 		NotifyChanged();
 		break;
 	case 11:
-		OnCloseMenu.ExecuteIfBound();
+		CachedSettings.bShowTouchControls = !CachedSettings.bShowTouchControls;
+		NotifyChanged();
 		break;
 	case 12:
+		OnCloseMenu.ExecuteIfBound();
+		break;
+	case 13:
 		OnHardReset.ExecuteIfBound();
 		break;
 	default:
 		break;
 	}
+}
+
+FText SFQOverlayWidget::GetHudScaleText() const
+{
+	return FText::FromString(FString::Printf(TEXT("%.2fx"), FMath::Clamp(CachedSettings.HudScale, 0.5f, 3.0f)));
 }
 
 FText SFQOverlayWidget::GetTiltValueText() const
