@@ -1,0 +1,188 @@
+name: Build & Release Launcher
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'launcher/**'
+      - 'tools/**'
+      - 'FestersQuestUE/**'
+      - 'recomp/**'
+      - '.github/workflows/release-launcher.yml'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version increment type'
+        type: choice
+        required: true
+        default: 'patch'
+        options:
+          - patch
+          - minor
+          - major
+          - custom
+      custom_version:
+        description: 'Explicit SemVer (e.g. 1.2.0) — used only when bump = custom'
+        type: string
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as a pre-release'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-launcher
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build FestersQuestSetup.exe & Publish Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository (full tag history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next SemVer version
+        id: ver
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_CUSTOM: ${{ inputs.custom_version }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # Collect all existing vMAJOR.MINOR.PATCH tags and sort numerically
+          $Tags = git tag --list "v*" | Where-Object { $_ -match '^v(\d+)\.(\d+)\.(\d+)$' }
+          $Latest = $null
+          if ($Tags) {
+              $Latest = $Tags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1
+          }
+
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_BUMP -eq "custom") {
+              $Clean = ($env:INPUT_CUSTOM -replace '^v', '').Trim()
+              if ($Clean -notmatch '^\d+\.\d+\.\d+$') {
+                  throw "Invalid custom_version '$($env:INPUT_CUSTOM)'. Expected MAJOR.MINOR.PATCH (e.g. 1.2.0)."
+              }
+              $NextVer = $Clean
+          } elseif (-not $Latest) {
+              $NextVer = "1.0.0"
+          } else {
+              $Parts = ($Latest -replace '^v', '').Split('.')
+              $Major = [int]$Parts[0]
+              $Minor = [int]$Parts[1]
+              $Patch = [int]$Parts[2]
+
+              $Bump = "patch"
+              if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_BUMP) {
+                  $Bump = $env:INPUT_BUMP
+              } elseif ($env:COMMIT_MSG -match '\[major\]|BREAKING CHANGE|^feat!:') {
+                  $Bump = "major"
+              } elseif ($env:COMMIT_MSG -match '\[minor\]|^feat(\(.+\))?:') {
+                  $Bump = "minor"
+              }
+
+              switch ($Bump) {
+                  "major" { $Major++; $Minor = 0; $Patch = 0 }
+                  "minor" { $Minor++; $Patch = 0 }
+                  default { $Patch++ }
+              }
+              $NextVer = "$Major.$Minor.$Patch"
+          }
+
+          $Tag = "v$NextVer"
+          # Ensure we never collide with an existing tag
+          while (git rev-parse -q --verify "refs/tags/$Tag" 2>$null) {
+              $Parts = $NextVer.Split('.')
+              $NextVer = "$($Parts[0]).$($Parts[1]).$([int]$Parts[2] + 1)"
+              $Tag = "v$NextVer"
+          }
+
+          Write-Host "Previous tag : $(if ($Latest) { $Latest } else { '(none)' })"
+          Write-Host "Next version : $NextVer ($Tag)"
+          "version=$NextVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$Tag"         | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build FestersQuestSetup.exe (native Windows WPF .NET 4.8)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO_URL: ${{ vars.FQ_REPO_URL || format('{0}/{1}.git', github.server_url, github.repository) }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          dotnet build launcher/FestersQuestSetup/FestersQuestSetup.csproj `
+            -c Release `
+            -o dist `
+            -p:Version=$env:VERSION `
+            -p:FqRepoUrl=$env:REPO_URL
+
+          if (-not (Test-Path "dist/FestersQuestSetup.exe")) {
+              throw "Build succeeded but dist/FestersQuestSetup.exe was not found!"
+          }
+
+      - name: Smoke-test compiled launcher & compute SHA-256
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Exe = (Resolve-Path "dist/FestersQuestSetup.exe").Path
+          $Info = (Get-Item $Exe).VersionInfo
+          Write-Host "FileVersion    : $($Info.FileVersion)"
+          Write-Host "ProductVersion : $($Info.ProductVersion)"
+
+          $Proc = Start-Process -FilePath $Exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($Proc.ExitCode -ne 0) {
+              throw "FestersQuestSetup.exe --self-test failed with exit code $($Proc.ExitCode)"
+          }
+          $SelfTestLog = Join-Path $env:TEMP "fq_setup_selftest.txt"
+          if (Test-Path $SelfTestLog) {
+              Write-Host "Self-test output: $(Get-Content $SelfTestLog -Raw)"
+          }
+
+          $Hash = (Get-FileHash -Path $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$Hash  FestersQuestSetup.exe" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "dist/SHA256SUMS.txt"
+
+      - name: Create & push Git tag
+        shell: pwsh
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $env:TAG -m "Release $env:TAG"
+          git push origin $env:TAG
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "Fester's Quest HD-2D Launcher ${{ steps.ver.outputs.tag }}"
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          body: |
+            ## Fester's Quest HD-2D — Standalone Launcher & Setup Wizard (`${{ steps.ver.outputs.tag }}`)
+
+            ### Quick Start
+            1. Download **`FestersQuestSetup.exe`** below (native Windows 10/11 executable — no Python or extra runtime required).
+            2. Run **`FestersQuestSetup.exe`**, select your legally dumped **`Fester's Quest (USA).nes`** ROM (`262,160` bytes), and click **Build & Set Up Game**.
+            3. Once built, use **`FestersQuestSetup.exe`** anytime to launch the game or rebuild after updates.
+
+            > **Legal Notice**: This release contains **zero** copyrighted ROM data or game assets. Users must supply their own legally dumped `Fester's Quest (USA).nes`. Powered by `nesrecomp` (PolyForm Noncommercial License 1.0.0).
+          files: |
+            dist/FestersQuestSetup.exe
+            dist/SHA256SUMS.txt

@@ -16,10 +16,13 @@ recomp/build/
 recomp/build_standalone/
 recomp/smoke_shots/
 
-# Packaged standalone builds & generated local launchers
+# Packaged standalone builds, launcher build outputs & generated local launchers
 Packaged/
 Play_FestersQuest.bat
 Play_FestersQuest_DEV.bat
+launcher/**/bin/
+launcher/**/obj/
+dist/
 build/
 out/
 

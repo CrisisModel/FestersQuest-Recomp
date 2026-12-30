@@ -6,16 +6,18 @@ A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Su
 
 ---
 
-## Quick Start (User-Friendly Setup App)
+## Quick Start (User-Friendly Launcher & Setup App)
 
-1. Clone this repository.
-2. Ensure you have **Git**, **CMake 3.20+**, **Visual Studio 2022** (with **Desktop development with C++** + **.NET Framework 4.8.1 SDK**), and **Unreal Engine 5.9** installed.
-3. Double-click **`Setup_FestersQuest.bat`** to launch the graphical **Setup Wizard**:
-   - Verifies your toolchain automatically and locates Unreal Engine 5.9.
-   - Lets you browse for and SHA-256-verify your legally dumped `Fester's Quest (USA).nes` ROM.
-   - Automatically downloads & builds `nesrecomp` (pinned commit) and official `SDL 3.4.22`, statically recompiles `FestersQuestCore.dll`, generates the UE5 materials & map, packages the standalone executable, and creates `Play_FestersQuest.bat` (plus an optional Desktop shortcut).
+1. Ensure you have **Git**, **CMake 3.20+**, **Visual Studio 2022** (with **Desktop development with C++** + **.NET Framework 4.8.1 SDK**), and **Unreal Engine 5.9** installed.
+2. Either:
+   - Download the pre-compiled **`FestersQuestSetup.exe`** from the **Releases** page (it can automatically clone this repository into your chosen install folder and also acts as your game launcher), **or**
+   - Clone this repository and double-click **`Setup_FestersQuest.bat`**.
+3. Inside the Setup Wizard:
+   - Verify prerequisites and Unreal Engine 5.9 path (auto-detected).
+   - Browse for your legally dumped `Fester's Quest (USA).nes` ROM (verified via SHA-256).
+   - Click **Build & Set Up Game** to automatically fetch & build `nesrecomp` + `SDL 3.4.22`, recompile `FestersQuestCore.dll`, generate UE5 materials & `Main.umap`, package the standalone game, and enable **Launch Fester's Quest**.
 
-For CLI and manual build steps, see **[BUILDING.md](BUILDING.md)**.
+For CLI, manual build, and GitHub Actions release details, see **[BUILDING.md](BUILDING.md)**.
 
 ---
 
@@ -74,9 +76,12 @@ For CLI and manual build steps, see **[BUILDING.md](BUILDING.md)**.
 ## Repository Layout
 
 ```text
-├── Setup_FestersQuest.bat        # One-click launcher for the GUI Setup Wizard
+├── .github/workflows/
+│   └── release-launcher.yml      # GitHub Action: compiles FestersQuestSetup.exe & publishes versioned releases
+├── launcher/FestersQuestSetup/   # Native C# WPF Launcher & Setup Wizard (.NET Framework 4.8 -> single .exe)
+├── Setup_FestersQuest.bat        # One-click script launcher for the WPF Setup Wizard
 ├── tools/
-│   ├── SetupWizard.ps1           # Native Windows WPF Setup App (zero extra deps)
+│   ├── SetupWizard.ps1           # Scripted WPF Setup App fallback
 │   └── build_and_package.ps1     # Automated CLI builder & packager
 ├── recomp/
 │   ├── CMakeLists.txt            # Builds FestersQuestCore.dll (+ optional Dev DLL)

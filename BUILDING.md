@@ -109,6 +109,22 @@ Launch `Packaged\Windows\FestersQuestUE.exe`!
 
 ---
 
+## Building & Releasing the Native Launcher (`FestersQuestSetup.exe`)
+
+### Automated GitHub Actions Release (`.github/workflows/release-launcher.yml`)
+- **Automatic on push to `main`**: Whenever changes land in `launcher/`, `tools/`, `FestersQuestUE/`, or `recomp/`, the workflow computes the next SemVer tag (`v1.0.0` → `v1.0.1`), compiles `FestersQuestSetup.exe` with the version and repository URL embedded, smoke-tests it (`--self-test`), computes `SHA256SUMS.txt`, pushes the tag, and creates a GitHub Release.
+  - Include `[minor]` or `feat:` in the commit message for a minor bump (`v1.0.x` → `v1.1.0`), or `[major]` / `BREAKING CHANGE` for a major bump (`v2.0.0`).
+- **Manual Release (`workflow_dispatch`)**: Run the workflow from the **Actions** tab to choose `patch`, `minor`, `major`, or a `custom` version (plus optional pre-release flag).
+- **Custom Git Server URL**: If hosting on a self-hosted server, optionally set the repository variable `FQ_REPO_URL` (defaults to `${{ github.server_url }}/${{ github.repository }}.git`).
+
+### Local Launcher Build
+```powershell
+dotnet build launcher/FestersQuestSetup/FestersQuestSetup.csproj -c Release -o dist -p:Version=1.0.0
+.\dist\FestersQuestSetup.exe --self-test
+```
+
+---
+
 ## Troubleshooting
 
 - **`.NET Framework 4.8.1 SDK` / `SwarmInterface` build error**: Open Visual Studio Installer → **Modify** → **Individual Components** → install **.NET Framework 4.8.1 SDK** (and **.NET Framework 4.8 targeting pack**).
