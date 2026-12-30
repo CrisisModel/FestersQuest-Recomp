@@ -8,19 +8,19 @@
         Background="#0C0F17" Foreground="#EDF2FC" FontFamily="Segoe UI">
 
     <Window.Resources>
-        <!-- Solid Brushes -->
-        <SolidColorBrush x:Key="CardBg" Color="#141926"/>
-        <SolidColorBrush x:Key="CardBorder" Color="#242D44"/>
-        <SolidColorBrush x:Key="InputBg" Color="#0E121D"/>
-        <SolidColorBrush x:Key="InputBorder" Color="#2B3550"/>
-        <SolidColorBrush x:Key="MutedText" Color="#8D9AB8"/>
+        <!-- Translucent Glass Brushes over Moonlit Background -->
+        <SolidColorBrush x:Key="CardBg" Color="#C2111726"/>
+        <SolidColorBrush x:Key="CardBorder" Color="#663C4E78"/>
+        <SolidColorBrush x:Key="InputBg" Color="#D60C111E"/>
+        <SolidColorBrush x:Key="InputBorder" Color="#7740537E"/>
+        <SolidColorBrush x:Key="MutedText" Color="#AAB7D4"/>
         <SolidColorBrush x:Key="GoldAccent" Color="#F4CE6A"/>
 
         <!-- Rounded Ghost / Secondary Button -->
         <Style x:Key="GhostButton" TargetType="Button">
-            <Setter Property="Background" Value="#1B2235"/>
-            <Setter Property="Foreground" Value="#E2E9F7"/>
-            <Setter Property="BorderBrush" Value="#2E3854"/>
+            <Setter Property="Background" Value="#CC182034"/>
+            <Setter Property="Foreground" Value="#E8EEF9"/>
+            <Setter Property="BorderBrush" Value="#883C4E78"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="14,8"/>
             <Setter Property="FontSize" Value="12.5"/>
@@ -335,13 +335,31 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
+        <!-- FULL-WINDOW MOONLIT BACKGROUND ART + ATMOSPHERIC READABILITY SCRIM -->
+        <Image Grid.Row="0" Grid.RowSpan="2"
+               Source="pack://application:,,,/LauncherBg.jpg"
+               Stretch="UniformToFill"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality"
+               IsHitTestVisible="False"/>
+        <Rectangle Grid.Row="0" Grid.RowSpan="2" IsHitTestVisible="False">
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#66080C16" Offset="0"/>
+                    <GradientStop Color="#820A0E1B" Offset="0.45"/>
+                    <GradientStop Color="#AD080B14" Offset="1"/>
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
         <!-- HERO BANNER HEADER -->
-        <Border Grid.Row="0" Padding="24,18" BorderThickness="0,0,0,1" BorderBrush="#1F273B">
+        <Border Grid.Row="0" Padding="24,18" BorderThickness="0,0,0,1" BorderBrush="#553C4E78">
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#192036" Offset="0"/>
-                    <GradientStop Color="#111624" Offset="0.65"/>
-                    <GradientStop Color="#151326" Offset="1"/>
+                    <GradientStop Color="#A8131B30" Offset="0"/>
+                    <GradientStop Color="#960D1323" Offset="0.65"/>
+                    <GradientStop Color="#A8111124" Offset="1"/>
                 </LinearGradientBrush>
             </Border.Background>
             <DockPanel LastChildFill="False">
@@ -586,13 +604,13 @@
             </Expander>
 
             <!-- Live Progress & Setup Log -->
-            <Border Grid.Row="4" Background="#090B12" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
+            <Border Grid.Row="4" Background="#D6090C14" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
                 <DockPanel>
                     <ProgressBar x:Name="ProgBar" DockPanel.Dock="Top" Height="6" Margin="0,0,0,8" Minimum="0" Maximum="100" Value="0"
                                  Background="#1A2133" Foreground="#32C47C" BorderThickness="0"/>
                     <TextBox x:Name="TxtLog" IsReadOnly="True" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                              HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5"
-                             Background="#090B12" Foreground="#B9C7E2" BorderThickness="0" TextWrapping="NoWrap"
+                             Background="Transparent" Foreground="#C7D4EC" BorderThickness="0" TextWrapping="NoWrap"
                              Text="Express Install requires ZERO build tools or Unreal Engine. Select your legally dumped Fester's Quest (USA).nes ROM and click Install Fester's Quest."/>
                 </DockPanel>
             </Border>

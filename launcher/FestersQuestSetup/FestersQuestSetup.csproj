@@ -28,6 +28,7 @@
     <Reference Include="System.Net.Http" />
     <Resource Include="AppIcon.ico" />
     <Resource Include="AppIconBanner.png" />
+    <Resource Include="LauncherBg.jpg" />
     <AssemblyMetadata Include="RepoUrl" Value="$(FqRepoUrl)" />
     <AssemblyMetadata Include="AppVersion" Value="$(Version)" />
   </ItemGroup>
