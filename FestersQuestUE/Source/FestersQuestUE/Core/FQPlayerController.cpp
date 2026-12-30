@@ -49,7 +49,13 @@ void AFQPlayerController::BeginPlay()
 	}
 
 #if PLATFORM_ANDROID || PLATFORM_IOS
-	ShowToast(TEXT("Fester's Quest 2.5D | Tap MENU or Back+Start for Settings & Touch Toggle"), 6.0f);
+	{
+		FInputModeGameAndUI MobileMode;
+		MobileMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		MobileMode.SetHideCursorDuringCapture(false);
+		SetInputMode(MobileMode);
+	}
+	ShowToast(TEXT("Fester's Quest 2.5D | Tap SETTINGS or Back+Start for Settings & Touch Toggle"), 6.0f);
 #elif FQ_DEV_BUILD
 	ShowToast(TEXT("[DEV BUILD] F9/N/L3: Noclip | F10/G/LB+L3: God Mode | F1: Settings | F2: 2.5D/2D"), 8.0f);
 #else
@@ -77,6 +83,13 @@ void AFQPlayerController::ShowToast(const FString& Message, float DurationSec)
 void AFQPlayerController::ToggleSettingsMenu()
 {
 	bSettingsMenuOpen = !bSettingsMenuOpen;
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	bShowMouseCursor = false;
+	FInputModeGameAndUI MobileMode;
+	MobileMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	MobileMode.SetHideCursorDuringCapture(false);
+	SetInputMode(MobileMode);
+#else
 	bShowMouseCursor = bSettingsMenuOpen;
 	if (bSettingsMenuOpen)
 	{
@@ -88,6 +101,7 @@ void AFQPlayerController::ToggleSettingsMenu()
 	{
 		SetInputMode(FInputModeGameOnly());
 	}
+#endif
 }
 
 void AFQPlayerController::ApplyUpdatedSettings(const FFQSettings& NewSettings)

@@ -113,6 +113,7 @@ jobs:
           Write-Host "Next version : $NextVer ($Tag)"
           "version=$NextVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$Tag"         | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prev_tag=$(if ($Latest) { $Latest } else { '' })" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           exit 0
 
       - name: Cache portable Zig 0.14.0 & nesrecomp sources
@@ -210,6 +211,52 @@ jobs:
           Get-Content "dist/SHA256SUMS.txt"
           exit 0
 
+      - name: Generate Release Notes from Git Commits
+        shell: pwsh
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          PREV_TAG: ${{ steps.ver.outputs.prev_tag }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PREV_TAG) {
+              $CommitLines = @(git log "$($env:PREV_TAG)..HEAD" --pretty=format:"- %s (%h)" --no-merges)
+          } else {
+              $CommitLines = @(git log -n 15 --pretty=format:"- %s (%h)" --no-merges)
+          }
+          if (-not $CommitLines -or $CommitLines.Count -eq 0) {
+              $CommitLines = @("- Maintenance release ($($env:TAG))")
+          }
+          $ChangesBlock = ($CommitLines -join "`n")
+          $CompareLine = if ($env:PREV_TAG) {
+              "`n**Full Changelog**: $($env:SERVER_URL)/$($env:REPO)/compare/$($env:PREV_TAG)...$($env:TAG)"
+          } else { "" }
+
+          $NotesTemplate = @'
+          ## Fester's Quest 2.5D — Zero-Install Launcher & Setup (`__TAG__`)
+
+          ### What's Changed
+          __CHANGES____COMPARE__
+
+          ---
+
+          ### Express Install (Windows — Zero Prerequisites!)
+          1. Download **`FestersQuestSetup.exe`** below (no Unreal Engine, Visual Studio, CMake, or Git required!).
+          2. Run **`FestersQuestSetup.exe`**, select your legally dumped **`Fester's Quest (USA).nes`** ROM (`262,160` bytes), and click **Install Fester's Quest**.
+          3. Setup automatically downloads the clean-room UE 5.9 runtime pack + `FestersQuest-RecompKit.zip`, statically recompiles your ROM locally into `FestersQuestCore.dll` using cached portable Zig, and switches straight to the **Play & Pre-Launch Settings** launcher.
+
+          ### Android APK Builder (Zero Android SDK / Java Required!)
+          - Switch to **`Build Android APK`** inside **`FestersQuestSetup.exe`**, select your ROM, and click **Build Android APK** to generate a signed, 16 KB-aligned **`FestersQuest25D-arm64.apk`** ready to copy and install on your Android phone or handheld.
+
+          > **Legal Notice**: This release contains **zero** copyrighted ROM data or game assets. `FestersQuest-RecompKit.zip` contains only clean-room `nesrecomp` runtime libraries and compiler tooling (PolyForm Noncommercial License 1.0.0). Users must supply their own legally dumped `Fester's Quest (USA).nes`.
+          '@
+          $Notes = $NotesTemplate.Replace('__TAG__', $env:TAG).Replace('__CHANGES__', $ChangesBlock).Replace('__COMPARE__', $CompareLine)
+          $Notes | Out-File -FilePath "dist/RELEASE_NOTES.md" -Encoding utf8
+          Write-Host "=== Generated Release Notes ==="
+          Get-Content "dist/RELEASE_NOTES.md"
+          exit 0
+
       - name: Create & push Git tag
         shell: pwsh
         env:
@@ -228,16 +275,8 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "Fester's Quest 2.5D Launcher ${{ steps.ver.outputs.tag }}"
           prerelease: ${{ inputs.prerelease || false }}
-          generate_release_notes: true
-          body: |
-            ## Fester's Quest 2.5D — Zero-Install Launcher & Setup (`${{ steps.ver.outputs.tag }}`)
-
-            ### Express Install (Zero Prerequisites!)
-            1. Download **`FestersQuestSetup.exe`** below (no Unreal Engine, Visual Studio, CMake, or Git required!).
-            2. Run **`FestersQuestSetup.exe`**, select your legally dumped **`Fester's Quest (USA).nes`** ROM (`262,160` bytes), and click **Install & Build Game**.
-            3. Setup automatically downloads the clean-room UE 5.9 runtime pack + `FestersQuest-RecompKit.zip`, statically recompiles your ROM locally into `FestersQuestCore.dll` using portable Zig, and switches straight to the **Play & Pre-Launch Settings** launcher.
-
-            > **Legal Notice**: This release contains **zero** copyrighted ROM data or game assets. `FestersQuest-RecompKit.zip` contains only clean-room `nesrecomp` runtime libraries and compiler tooling (PolyForm Noncommercial License 1.0.0). Users must supply their own legally dumped `Fester's Quest (USA).nes`.
+          generate_release_notes: false
+          body_path: dist/RELEASE_NOTES.md
           files: |
             dist/FestersQuestSetup.exe
             dist/FestersQuest-RecompKit.zip

@@ -245,17 +245,17 @@ public:
 			DrawLabel(Center, Label, FontSz, FLinearColor(1.0f, 1.0f, 1.0f, 0.92f));
 		};
 
-		const int32 ActionFont = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.036f), 12, 22);
+		const int32 ActionFont = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.028f), 10, 18);
 		const int32 SmallFont  = FMath::Clamp(FMath::RoundToInt(L.Unit * 0.024f), 9, 14);
 
 		DrawActionPad(
-			L.BtnBCenter, L.ActionRadius, TEXT("B"),
+			L.BtnBCenter, L.ActionRadius, TEXT("FIRE"),
 			FLinearColor(0.68f, 0.18f, 0.20f, 0.52f),
 			FLinearColor(0.94f, 0.30f, 0.28f, 0.85f),
 			(Buttons & FQ_BTN_B) != 0, ActionFont);
 
 		DrawActionPad(
-			L.BtnACenter, L.ActionRadius, TEXT("A"),
+			L.BtnACenter, L.ActionRadius, TEXT("ITEM"),
 			FLinearColor(0.70f, 0.52f, 0.14f, 0.52f),
 			FLinearColor(0.98f, 0.78f, 0.26f, 0.85f),
 			(Buttons & FQ_BTN_A) != 0, ActionFont);
@@ -266,15 +266,15 @@ public:
 			FLinearColor(0.24f, 0.86f, 0.66f, 0.85f),
 			(Turbo & FQ_BTN_B) != 0, SmallFont);
 
-		// 3. SELECT & START pills (bottom center)
+		// 3. PAUSE (Select) & MENU (Start) pills (bottom center)
 		auto DrawPill = [&](const FBox2D& Rect, const FString& Label, bool bActive)
 		{
 			DrawBox(Rect.Min, Rect.GetSize(), bActive ? FLinearColor(0.32f, 0.62f, 0.96f, 0.80f) : FLinearColor(0.10f, 0.14f, 0.24f, 0.54f));
 			DrawLabel(Rect.GetCenter(), Label, SmallFont, FLinearColor(0.92f, 0.95f, 1.0f, 0.90f));
 		};
 
-		DrawPill(L.SelectRect, TEXT("SELECT"), (Buttons & FQ_BTN_SELECT) != 0);
-		DrawPill(L.StartRect,  TEXT("START"),  (Buttons & FQ_BTN_START) != 0);
+		DrawPill(L.SelectRect, TEXT("PAUSE"), (Buttons & FQ_BTN_SELECT) != 0);
+		DrawPill(L.StartRect,  TEXT("MENU"),  (Buttons & FQ_BTN_START) != 0);
 
 		return LayerId + 2;
 	}
@@ -403,7 +403,20 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 			]
 		]
 
-		// 2. Subtle Top-Right Live Toast + Compact Menu Tap Button (dynamically scaled for screen size)
+		// 2. Toggleable Multi-Touch On-Screen NES Gamepad Overlay
+		//    Placed BEFORE the Top-Right SETTINGS button so touch taps on SETTINGS are never blocked!
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Fill)
+		.VAlign(VAlign_Fill)
+		[
+			SAssignNew(TouchPadWidget, SFQTouchPadWidget)
+			.Visibility_Lambda([this]()
+			{
+				return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+		]
+
+		// 2b. Subtle Top-Right Live Toast + SETTINGS Tap Button (always on top of touch pad!)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Top)
@@ -434,6 +447,7 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 				.VAlign(VAlign_Center)
 				[
 					SNew(SButton)
+					.TouchMethod(EButtonTouchMethod::Down)
 					.ContentPadding(FMargin(14.0f, 8.0f))
 					.Visibility_Lambda([this]()
 					{
@@ -443,7 +457,7 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 						return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
 #endif
 					})
-					.ButtonColorAndOpacity(FLinearColor(0.10f, 0.14f, 0.24f, 0.72f))
+					.ButtonColorAndOpacity(FLinearColor(0.10f, 0.14f, 0.24f, 0.78f))
 					.OnClicked_Lambda([this]()
 					{
 						OnToggleMenu.ExecuteIfBound();
@@ -452,14 +466,14 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 					[
 						SNew(STextBlock)
 						.Font(HeaderFont)
-						.Text(FText::FromString(TEXT("MENU")))
+						.Text(FText::FromString(TEXT("SETTINGS")))
 						.ColorAndOpacity(FLinearColor(0.96f, 0.88f, 0.50f))
 					]
 				]
 			]
 		]
 
-		// 2b. Missing Core / ROM Error Banner (e.g., if Clean-Room Base APK was sideloaded directly)
+		// 2c. Missing Core / ROM Error Banner (e.g., if Clean-Room Base APK was sideloaded directly)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
@@ -478,18 +492,6 @@ void SFQOverlayWidget::Construct(const FArguments& InArgs)
 					.ColorAndOpacity(FLinearColor(1.0f, 0.84f, 0.84f))
 				]
 			]
-		]
-
-		// 2c. Toggleable Multi-Touch On-Screen NES Gamepad Overlay
-		+ SOverlay::Slot()
-		.HAlign(HAlign_Fill)
-		.VAlign(VAlign_Fill)
-		[
-			SAssignNew(TouchPadWidget, SFQTouchPadWidget)
-			.Visibility_Lambda([this]()
-			{
-				return (CachedSettings.bShowTouchControls && !bShowMenu) ? EVisibility::Visible : EVisibility::Collapsed;
-			})
 		]
 
 		// 3. Full Interactive Settings Overlay (dynamically scaled to screen resolution via SDPIScaler!)

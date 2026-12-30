@@ -468,7 +468,7 @@
                     <TextBlock x:Name="TxtSettingsSaved" Text="Settings synced with game" VerticalAlignment="Center" FontSize="11.5" Foreground="#69B38D"/>
                 </StackPanel>
                 <Button x:Name="BtnPlayMain" Style="{StaticResource PlayButton}" DockPanel.Dock="Right"
-                        Content="▶   PLAY FESTER'S QUEST"/>
+                        MinWidth="110" Content="PLAY"/>
             </DockPanel>
         </Grid>
 
