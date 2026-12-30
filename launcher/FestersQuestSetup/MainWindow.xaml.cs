@@ -74,6 +74,8 @@ namespace FestersQuestSetup
             BtnOpenSetup.Click += (_, __) => { _userForcedSetup = true; SetInstallMode(SetupMode.WindowsExpress); CheckPrerequisites(); RefreshViewMode(); };
             BtnOpenAndroid.Click += (_, __) => { _userForcedSetup = true; SetInstallMode(SetupMode.AndroidApk); RefreshViewMode(); };
             BtnResetSettings.Click += (_, __) => ResetSettingsToDefaults();
+            BtnCheckUpdates.Click += async (_, __) => await CheckForUpdatesAsync(interactive: true);
+            Loaded += async (_, __) => await CheckForUpdatesAsync(interactive: false);
 
             CmbVisualMode.SelectionChanged += (_, __) => OnSettingsControlChanged();
             SldTilt.ValueChanged += (_, __) => OnSettingsControlChanged();
@@ -614,30 +616,388 @@ namespace FestersQuestSetup
             return m.Success ? m.Groups[1].Value : "";
         }
 
-        private async Task<Dictionary<string, string>> ResolveReleaseAssetsAsync(string ownerRepo, CancellationToken ct)
+        private sealed class ReleaseSnapshot
         {
-            var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(ownerRepo)) return found;
+            public Dictionary<string, string> Assets { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, string> AssetUpdatedAt { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public string LatestLauncherTag { get; set; } = "";
+            public string LatestGameTag { get; set; } = "";
+            public string ReleasesPageUrl { get; set; } = "";
+        }
+
+        private async Task<ReleaseSnapshot> ResolveReleaseSnapshotAsync(string ownerRepo, CancellationToken ct)
+        {
+            var snap = new ReleaseSnapshot();
+            if (string.IsNullOrEmpty(ownerRepo)) return snap;
+            snap.ReleasesPageUrl = $"https://github.com/{ownerRepo}/releases";
 
             using (var http = new HttpClient())
             {
+                http.Timeout = TimeSpan.FromSeconds(20);
                 http.DefaultRequestHeaders.UserAgent.ParseAdd($"FestersQuestSetup/{_appVersion}");
                 http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
                 string url = $"https://api.github.com/repos/{ownerRepo}/releases?per_page=20";
                 string json = await http.GetStringAsync(url);
 
-                // Extract browser_download_url entries in release order (newest first -> first match wins!)
-                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                // Parse release blocks in newest-first order: split roughly by each top-level release's "tag_name"
+                var tagMatches = Regex.Matches(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                for (int i = 0; i < tagMatches.Count; i++)
                 {
-                    string dl = m.Groups[1].Value;
-                    string fileName = Path.GetFileName(new Uri(dl).AbsolutePath);
-                    if (!found.ContainsKey(fileName))
+                    string tag = tagMatches[i].Groups[1].Value;
+                    int start = tagMatches[i].Index;
+                    int end = (i + 1 < tagMatches.Count) ? tagMatches[i + 1].Index : json.Length;
+                    string slice = json.Substring(start, end - start);
+
+                    var assetMatches = Regex.Matches(slice, "\"updated_at\"\\s*:\\s*\"([^\"]+)\"[\\s\\S]*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"");
+                    foreach (Match am in assetMatches)
                     {
-                        found[fileName] = dl;
+                        string updatedAt = am.Groups[1].Value;
+                        string dl = am.Groups[2].Value;
+                        string fileName = Path.GetFileName(new Uri(dl).AbsolutePath);
+                        if (!snap.Assets.ContainsKey(fileName))
+                        {
+                            snap.Assets[fileName] = dl;
+                            snap.AssetUpdatedAt[fileName] = updatedAt;
+
+                            if (fileName.Equals("FestersQuestSetup.exe", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(snap.LatestLauncherTag))
+                                snap.LatestLauncherTag = tag;
+                            if ((fileName.Equals("FestersQuestUE-Win64.zip", StringComparison.OrdinalIgnoreCase) ||
+                                 fileName.Equals("FestersQuest-RecompKit.zip", StringComparison.OrdinalIgnoreCase)) &&
+                                string.IsNullOrEmpty(snap.LatestGameTag))
+                                snap.LatestGameTag = tag;
+                        }
+                    }
+
+                    // Fallback if an asset didn't match updated_at ordering
+                    foreach (Match m in Regex.Matches(slice, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                    {
+                        string dl = m.Groups[1].Value;
+                        string fileName = Path.GetFileName(new Uri(dl).AbsolutePath);
+                        if (!snap.Assets.ContainsKey(fileName))
+                        {
+                            snap.Assets[fileName] = dl;
+                            if (fileName.Equals("FestersQuestSetup.exe", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(snap.LatestLauncherTag))
+                                snap.LatestLauncherTag = tag;
+                            if ((fileName.Equals("FestersQuestUE-Win64.zip", StringComparison.OrdinalIgnoreCase) ||
+                                 fileName.Equals("FestersQuest-RecompKit.zip", StringComparison.OrdinalIgnoreCase)) &&
+                                string.IsNullOrEmpty(snap.LatestGameTag))
+                                snap.LatestGameTag = tag;
+                        }
                     }
                 }
             }
-            return found;
+            return snap;
+        }
+
+        private async Task<Dictionary<string, string>> ResolveReleaseAssetsAsync(string ownerRepo, CancellationToken ct)
+        {
+            var snap = await ResolveReleaseSnapshotAsync(ownerRepo, ct);
+            return snap.Assets;
+        }
+
+        private static Version ParseSemVer(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string clean = raw.Trim().TrimStart('v', 'V');
+            int dash = clean.IndexOf('-');
+            if (dash > 0) clean = clean.Substring(0, dash);
+            return Version.TryParse(clean, out Version v) ? v : null;
+        }
+
+        private string GetInstalledVersionFilePath(string ws)
+        {
+            if (string.IsNullOrWhiteSpace(ws)) return "";
+            try { return Path.Combine(ws, "Packaged", "Windows", "fq_installed_version.txt"); }
+            catch { return ""; }
+        }
+
+        private Dictionary<string, string> ReadInstalledVersionInfo(string ws)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string p = GetInstalledVersionFilePath(ws);
+            if (string.IsNullOrEmpty(p) || !File.Exists(p)) return dict;
+            try
+            {
+                foreach (string line in File.ReadAllLines(p))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0) dict[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                }
+            }
+            catch { }
+            return dict;
+        }
+
+        private void WriteInstalledVersionInfo(string ws, string tag, string runtimeUrl, string runtimeUpdatedAt, string kitUrl, string kitUpdatedAt)
+        {
+            string p = GetInstalledVersionFilePath(ws);
+            if (string.IsNullOrEmpty(p)) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(p));
+                File.WriteAllLines(p, new[]
+                {
+                    $"Tag={tag ?? ""}",
+                    $"RuntimeUrl={runtimeUrl ?? ""}",
+                    $"RuntimeUpdatedAt={runtimeUpdatedAt ?? ""}",
+                    $"KitUrl={kitUrl ?? ""}",
+                    $"KitUpdatedAt={kitUpdatedAt ?? ""}",
+                    $"InstalledUtc={DateTime.UtcNow:O}"
+                });
+            }
+            catch { }
+        }
+
+        private async Task CheckForUpdatesAsync(bool interactive)
+        {
+            string ownerRepo = ParseOwnerRepo(_defaultRepoUrl);
+            if (string.IsNullOrEmpty(ownerRepo))
+            {
+                if (interactive)
+                    MessageBox.Show("No GitHub repository URL is configured in this build.", "Update Check", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            if (interactive)
+            {
+                BtnCheckUpdates.IsEnabled = false;
+                BtnCheckUpdates.Content = "Checking...";
+            }
+
+            try
+            {
+                var snap = await ResolveReleaseSnapshotAsync(ownerRepo, CancellationToken.None);
+
+                Version curLauncherVer = ParseSemVer(_appVersion);
+                Version latestLauncherVer = ParseSemVer(snap.LatestLauncherTag);
+                bool launcherUpdateAvail =
+                    curLauncherVer != null && latestLauncherVer != null &&
+                    latestLauncherVer > curLauncherVer &&
+                    snap.Assets.ContainsKey("FestersQuestSetup.exe");
+
+                string ws = BoxWorkspace.Text?.Trim() ?? "";
+                bool installed = IsGameInstalled(ws);
+                bool gameUpdateAvail = false;
+                string installedGameTag = "";
+                if (installed)
+                {
+                    var inst = ReadInstalledVersionInfo(ws);
+                    inst.TryGetValue("Tag", out installedGameTag);
+                    inst.TryGetValue("RuntimeUrl", out string instRtUrl);
+                    inst.TryGetValue("RuntimeUpdatedAt", out string instRtUpd);
+                    inst.TryGetValue("KitUrl", out string instKitUrl);
+                    inst.TryGetValue("KitUpdatedAt", out string instKitUpd);
+
+                    snap.Assets.TryGetValue("FestersQuestUE-Win64.zip", out string latestRtUrl);
+                    snap.AssetUpdatedAt.TryGetValue("FestersQuestUE-Win64.zip", out string latestRtUpd);
+                    snap.Assets.TryGetValue("FestersQuest-RecompKit.zip", out string latestKitUrl);
+                    snap.AssetUpdatedAt.TryGetValue("FestersQuest-RecompKit.zip", out string latestKitUpd);
+
+                    if (string.IsNullOrEmpty(installedGameTag))
+                    {
+                        // Installed before version tracking existed -> compare against latest tag if available
+                        Version latestGameVer = ParseSemVer(snap.LatestGameTag);
+                        if (latestGameVer != null && curLauncherVer != null && latestGameVer > curLauncherVer)
+                            gameUpdateAvail = true;
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(latestRtUrl) && !string.Equals(latestRtUrl, instRtUrl, StringComparison.OrdinalIgnoreCase))
+                            gameUpdateAvail = true;
+                        else if (!string.IsNullOrEmpty(latestRtUpd) && !string.Equals(latestRtUpd, instRtUpd, StringComparison.OrdinalIgnoreCase))
+                            gameUpdateAvail = true;
+                        else if (!string.IsNullOrEmpty(latestKitUrl) && !string.Equals(latestKitUrl, instKitUrl, StringComparison.OrdinalIgnoreCase))
+                            gameUpdateAvail = true;
+                        else if (!string.IsNullOrEmpty(latestKitUpd) && !string.Equals(latestKitUpd, instKitUpd, StringComparison.OrdinalIgnoreCase))
+                            gameUpdateAvail = true;
+                    }
+                }
+
+                if (launcherUpdateAvail || gameUpdateAvail)
+                {
+                    BtnCheckUpdates.Content = "⬆ Update Available";
+                    BtnCheckUpdates.BorderBrush = new SolidColorBrush(Color.FromRgb(244, 206, 106));
+                    BtnCheckUpdates.Foreground = new SolidColorBrush(Color.FromRgb(244, 206, 106));
+                }
+                else
+                {
+                    BtnCheckUpdates.Content = "↻ Check Updates";
+                    BtnCheckUpdates.ClearValue(BorderBrushProperty);
+                    BtnCheckUpdates.ClearValue(ForegroundProperty);
+                }
+
+                if (!interactive) return;
+
+                if (launcherUpdateAvail)
+                {
+                    string extraGameNote = gameUpdateAvail ? "\nA game update is also available after the launcher updates." : "";
+                    var ans = MessageBox.Show(
+                        $"A newer version of FestersQuestSetup.exe is available!\n\nCurrent: v{_appVersion}\nLatest: {snap.LatestLauncherTag}{extraGameNote}\n\nDownload and update the launcher automatically now?",
+                        "Launcher Update Available",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information);
+                    if (ans == MessageBoxResult.Yes)
+                    {
+                        await SelfUpdateLauncherAsync(snap.Assets["FestersQuestSetup.exe"], snap.LatestLauncherTag);
+                    }
+                    return;
+                }
+
+                if (gameUpdateAvail)
+                {
+                    string curLabel = string.IsNullOrEmpty(installedGameTag) ? "earlier build" : installedGameTag;
+                    var ans = MessageBox.Show(
+                        $"A newer game runtime or recompilation kit is available on GitHub!\n\nInstalled: {curLabel}\nLatest Release: {snap.LatestGameTag}\n\nOpen Express Update now? (Uses your cached Zig compiler for a faster rebuild.)",
+                        "Game Update Available",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information);
+                    if (ans == MessageBoxResult.Yes)
+                    {
+                        _userForcedSetup = true;
+                        SetInstallMode(SetupMode.WindowsExpress);
+                        RefreshViewMode();
+                        if (!string.IsNullOrWhiteSpace(BoxRom.Text) && File.Exists(BoxRom.Text))
+                        {
+                            await StartSetupAsync();
+                        }
+                    }
+                    return;
+                }
+
+                string gameStatus = installed
+                    ? $"Game: Up to date ({(string.IsNullOrEmpty(installedGameTag) ? "installed" : installedGameTag)})"
+                    : "Game: Not installed yet";
+                MessageBox.Show(
+                    $"Everything is up to date!\n\nLauncher: v{_appVersion}\n{gameStatus}",
+                    "No Updates Available",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                if (interactive)
+                {
+                    MessageBox.Show(
+                        $"Could not check GitHub for updates:\n{ex.Message}",
+                        "Update Check Failed",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
+            finally
+            {
+                if (interactive)
+                {
+                    BtnCheckUpdates.IsEnabled = true;
+                    if (BtnCheckUpdates.Content as string == "Checking...")
+                        BtnCheckUpdates.Content = "↻ Check Updates";
+                }
+            }
+        }
+
+        private async Task SelfUpdateLauncherAsync(string downloadUrl, string newTag)
+        {
+            string currentExe = Process.GetCurrentProcess().MainModule.FileName;
+            string newExe = currentExe + ".new";
+            string swapBat = Path.Combine(Path.GetTempPath(), "fq_launcher_selfupdate.cmd");
+
+            try
+            {
+                BtnCheckUpdates.Content = "Downloading...";
+                using (var http = new HttpClient())
+                {
+                    http.Timeout = TimeSpan.FromMinutes(5);
+                    http.DefaultRequestHeaders.UserAgent.ParseAdd($"FestersQuestSetup/{_appVersion}");
+                    byte[] data = await http.GetByteArrayAsync(downloadUrl);
+                    if (data.Length < 16384 || data[0] != (byte)'M' || data[1] != (byte)'Z')
+                        throw new InvalidDataException("Downloaded launcher file is not a valid Windows executable.");
+                    File.WriteAllBytes(newExe, data);
+                }
+
+                // Write a clean helper script that waits for this process to exit, swaps the exe, and relaunches
+                string script =
+                    "@echo off\r\n" +
+                    "ping 127.0.0.1 -n 2 >nul\r\n" +
+                    ":retry\r\n" +
+                    $"move /Y \"{newExe}\" \"{currentExe}\" >nul 2>&1\r\n" +
+                    "if errorlevel 1 (\r\n" +
+                    "  ping 127.0.0.1 -n 2 >nul\r\n" +
+                    "  goto retry\r\n" +
+                    ")\r\n" +
+                    $"start \"\" \"{currentExe}\"\r\n" +
+                    "del \"%~f0\" >nul 2>&1\r\n";
+                File.WriteAllText(swapBat, script, new System.Text.UTF8Encoding(false));
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c \"{swapBat}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(newExe)) File.Delete(newExe); } catch { }
+                MessageBox.Show(
+                    $"Automatic launcher update failed:\n{ex.Message}\n\nYou can download {newTag} manually from the GitHub Releases page.",
+                    "Launcher Update Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private async Task<string> EnsureCachedZigAsync(string exeDir, double progStart, double progEnd, CancellationToken ct)
+        {
+            string cacheRoot = Path.Combine(exeDir, "cache");
+            string zigCacheDir = Path.Combine(cacheRoot, $"zig-{ZigVersion}");
+
+            if (Directory.Exists(zigCacheDir))
+            {
+                string existing = Directory.GetFiles(zigCacheDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (!string.IsNullOrEmpty(existing))
+                {
+                    AppendLog($"Using cached portable Zig {ZigVersion} compiler ({zigCacheDir})");
+                    SetProgress(progEnd);
+                    return existing;
+                }
+            }
+
+            Directory.CreateDirectory(zigCacheDir);
+            string zigZipPath = Path.Combine(cacheRoot, $"zig-{ZigVersion}.zip.tmp");
+            double dlEnd = progStart + (progEnd - progStart) * 0.78;
+            try
+            {
+                await DownloadFileWithProgressAsync(ZigZipUrl, zigZipPath, $"Portable Zig {ZigVersion} Compiler (cached for future builds)", progStart, dlEnd, ct);
+                AppendLog($"Extracting portable Zig {ZigVersion} into cache ({zigCacheDir})...");
+                await ExtractZipOverwriteAsync(zigZipPath, zigCacheDir, ct);
+            }
+            finally
+            {
+                try { if (File.Exists(zigZipPath)) File.Delete(zigZipPath); } catch { }
+            }
+
+            string zigExe = Directory.GetFiles(zigCacheDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (string.IsNullOrEmpty(zigExe))
+                throw new FileNotFoundException("zig.exe not found after extracting portable Zig.");
+            SetProgress(progEnd);
+            return zigExe;
+        }
+
+        private static Dictionary<string, string> CreateCachedZigEnv(string exeDir)
+        {
+            string zigBuildCache = Path.Combine(exeDir, "cache", "zig-cache");
+            string localCache = Path.Combine(zigBuildCache, "local");
+            string globalCache = Path.Combine(zigBuildCache, "global");
+            Directory.CreateDirectory(localCache);
+            Directory.CreateDirectory(globalCache);
+            return new Dictionary<string, string>
+            {
+                ["ZIG_LOCAL_CACHE_DIR"] = localCache,
+                ["ZIG_GLOBAL_CACHE_DIR"] = globalCache
+            };
         }
 
         private async Task DownloadFileWithProgressAsync(string url, string dstPath, string label, double progStart, double progEnd, CancellationToken ct)
@@ -672,7 +1032,10 @@ namespace FestersQuestSetup
                                 if (pct >= lastPctLogged + 20)
                                 {
                                     lastPctLogged = pct;
-                                    AppendLog($"  {label}: {pct}% ({readTotal / (1024.0 * 1024.0):0.1} / {total / (1024.0 * 1024.0):0.1} MB)");
+                                    AppendLog(string.Format(
+                                        CultureInfo.InvariantCulture,
+                                        "  {0}: {1}% ({2:F1} / {3:F1} MB)",
+                                        label, pct, readTotal / (1024.0 * 1024.0), total / (1024.0 * 1024.0)));
                                 }
                             }
                         }
@@ -804,27 +1167,29 @@ namespace FestersQuestSetup
             string winBinDir = Path.Combine(winDir, "FestersQuestUE", "Binaries", "Win64");
             string tmpDir = Path.Combine(ws, "_tmp_recomp");
             string kitDir = Path.Combine(tmpDir, "kit");
-            string zigDir = Path.Combine(tmpDir, "zig");
             string genDir = Path.Combine(tmpDir, "gen_work");
 
             Directory.CreateDirectory(winDir);
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
             Directory.CreateDirectory(kitDir);
-            Directory.CreateDirectory(zigDir);
             Directory.CreateDirectory(genDir);
 
             // 1. Locate release packages (check local folder beside launcher first, else GitHub Releases API)
             string localRuntimeZip = Path.Combine(exeDir, "FestersQuestUE-Win64.zip");
             string localKitZip = Path.Combine(exeDir, "FestersQuest-RecompKit.zip");
             string runtimeUrl = null, kitUrl = null;
+            string runtimeUpdatedAt = null, kitUpdatedAt = null, releaseTag = "";
 
             if (!File.Exists(localRuntimeZip) || !File.Exists(localKitZip))
             {
                 string ownerRepo = ParseOwnerRepo(_defaultRepoUrl);
                 AppendLog($"Checking latest releases on GitHub ({ownerRepo})...");
-                var assets = await ResolveReleaseAssetsAsync(ownerRepo, ct);
-                assets.TryGetValue("FestersQuestUE-Win64.zip", out runtimeUrl);
-                assets.TryGetValue("FestersQuest-RecompKit.zip", out kitUrl);
+                var snap = await ResolveReleaseSnapshotAsync(ownerRepo, ct);
+                snap.Assets.TryGetValue("FestersQuestUE-Win64.zip", out runtimeUrl);
+                snap.Assets.TryGetValue("FestersQuest-RecompKit.zip", out kitUrl);
+                snap.AssetUpdatedAt.TryGetValue("FestersQuestUE-Win64.zip", out runtimeUpdatedAt);
+                snap.AssetUpdatedAt.TryGetValue("FestersQuest-RecompKit.zip", out kitUpdatedAt);
+                releaseTag = !string.IsNullOrEmpty(snap.LatestGameTag) ? snap.LatestGameTag : snap.LatestLauncherTag;
             }
 
             if (!File.Exists(localKitZip) && string.IsNullOrEmpty(kitUrl))
@@ -848,7 +1213,7 @@ namespace FestersQuestSetup
                 SetProgress(50);
             }
 
-            // 3. Download & extract FestersQuest-RecompKit.zip (~3.5 MB)
+            // 3. Download & extract FestersQuest-RecompKit.zip (~6.4 MB)
             string kitZipPath = File.Exists(localKitZip) ? localKitZip : Path.Combine(tmpDir, "FestersQuest-RecompKit.zip");
             if (!File.Exists(localKitZip))
             {
@@ -858,14 +1223,8 @@ namespace FestersQuestSetup
             await ExtractZipOverwriteAsync(kitZipPath, kitDir, ct);
             SetProgress(58);
 
-            // 4. Download & extract portable Zig 0.14.0 (zero systemwide install!)
-            string zigZipPath = Path.Combine(tmpDir, $"zig-{ZigVersion}.zip");
-            await DownloadFileWithProgressAsync(ZigZipUrl, zigZipPath, $"Portable Zig {ZigVersion} C Compiler", 58, 72, ct);
-            AppendLog("Extracting portable Zig compiler (temporary, cleaned up after build)...");
-            await ExtractZipOverwriteAsync(zigZipPath, zigDir, ct);
-            string zigExe = Directory.GetFiles(zigDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
-            if (string.IsNullOrEmpty(zigExe)) throw new FileNotFoundException("zig.exe not found after extraction.");
-            SetProgress(76);
+            // 4. Use cached portable Zig 0.14.0 beside the launcher (downloaded once, reused for all future builds!)
+            string zigExe = await EnsureCachedZigAsync(exeDir, 58, 76, ct);
 
             // 5. Run NESRecomp.exe locally on user's legally dumped ROM -> generates C banks
             AppendLog("Statically recompiling your Fester's Quest ROM to C11...");
@@ -903,22 +1262,19 @@ namespace FestersQuestSetup
             zigArgs.Add("-o");
             zigArgs.Add($"\"{coreDllOut}\"");
 
-            var zigEnv = new Dictionary<string, string>
-            {
-                ["ZIG_LOCAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_local_cache"),
-                ["ZIG_GLOBAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_global_cache")
-            };
+            var zigEnv = CreateCachedZigEnv(exeDir);
             int zigCode = await RunProcessAsync(zigExe, string.Join(" ", zigArgs), tmpDir, zigEnv);
             if (zigCode != 0 || ct.IsCancellationRequested || !File.Exists(coreDllOut))
                 throw new InvalidOperationException($"Portable C compilation failed with exit code {zigCode}.");
             SetProgress(94);
 
-            // 7. Copy user's ROM locally & create Desktop shortcut
+            // 7. Copy user's ROM locally, record installed release info & create Desktop shortcut
             string romDst = Path.Combine(winDir, "Fester's Quest (USA).nes");
             if (!string.Equals(Path.GetFullPath(romPath), Path.GetFullPath(romDst), StringComparison.OrdinalIgnoreCase))
             {
                 File.Copy(romPath, romDst, true);
             }
+            WriteInstalledVersionInfo(ws, releaseTag, runtimeUrl, runtimeUpdatedAt, kitUrl, kitUpdatedAt);
 
             if (ChkShortcutExpress.IsChecked == true)
             {
@@ -930,9 +1286,13 @@ namespace FestersQuestSetup
                 catch (Exception ex) { AppendLog("Note: could not create shortcut: " + ex.Message); }
             }
 
-            // 8. Clean up temporary compiler & intermediate build files
-            AppendLog("Cleaning up temporary compiler files...");
+            // 8. Clean up temporary working files (keeps cached Zig compiler for instant future rebuilds!)
+            AppendLog("Cleaning up temporary build files (Zig compiler kept cached)...");
             try { Directory.Delete(tmpDir, true); } catch { }
+
+            BtnCheckUpdates.Content = "↻ Check Updates";
+            BtnCheckUpdates.ClearValue(BorderBrushProperty);
+            BtnCheckUpdates.ClearValue(ForegroundProperty);
 
             SetProgress(100);
             LoadGameSettingsIntoUI();
@@ -946,14 +1306,12 @@ namespace FestersQuestSetup
             string outDir = Path.Combine(ws, "Android");
             string tmpDir = Path.Combine(ws, "_tmp_android_recomp");
             string kitDir = Path.Combine(tmpDir, "kit");
-            string zigDir = Path.Combine(tmpDir, "zig");
             string genDir = Path.Combine(tmpDir, "gen_work");
             string objDir = Path.Combine(tmpDir, "obj_arm64");
 
             Directory.CreateDirectory(outDir);
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
             Directory.CreateDirectory(kitDir);
-            Directory.CreateDirectory(zigDir);
             Directory.CreateDirectory(genDir);
             Directory.CreateDirectory(objDir);
 
@@ -1013,14 +1371,8 @@ namespace FestersQuestSetup
             }
             SetProgress(56);
 
-            // 4. Download & extract portable Zig 0.14.0 (used to cross-compile arm64 Android .so!)
-            string zigZipPath = Path.Combine(tmpDir, $"zig-{ZigVersion}.zip");
-            await DownloadFileWithProgressAsync(ZigZipUrl, zigZipPath, $"Portable Zig {ZigVersion} Cross-Compiler", 56, 70, ct);
-            AppendLog("Extracting portable Zig cross-compiler (temporary, cleaned up after build)...");
-            await ExtractZipOverwriteAsync(zigZipPath, zigDir, ct);
-            string zigExe = Directory.GetFiles(zigDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
-            if (string.IsNullOrEmpty(zigExe)) throw new FileNotFoundException("zig.exe not found after extraction.");
-            SetProgress(73);
+            // 4. Use cached portable Zig 0.14.0 beside the launcher (downloaded once, reused for all future builds!)
+            string zigExe = await EnsureCachedZigAsync(exeDir, 56, 73, ct);
 
             // 5. Run NESRecomp.exe locally on user's legally dumped ROM -> generates C banks
             AppendLog("Statically recompiling your Fester's Quest ROM to C11...");
@@ -1039,11 +1391,7 @@ namespace FestersQuestSetup
             AppendLog($"Generated {genFiles.Length} native C translation units. Cross-compiling for Android arm64-v8a...");
             SetProgress(78);
 
-            var zigEnv = new Dictionary<string, string>
-            {
-                ["ZIG_LOCAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_local_cache"),
-                ["ZIG_GLOBAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_global_cache")
-            };
+            var zigEnv = CreateCachedZigEnv(exeDir);
 
             // 6a. Compile each generated C bank to aarch64 Android PIC object file (.o)
             var compiledObjs = new List<string>();
@@ -1125,15 +1473,16 @@ namespace FestersQuestSetup
             await Task.Run(() => ApkBuilder.BuildAndSignApk(baseApkPath, finalApkPath, injected, keystorePath, AppendLog), ct);
             SetProgress(97);
 
-            // 8. Clean up temporary compiler & intermediate build files
-            AppendLog("Cleaning up temporary compiler files...");
+            // 8. Clean up temporary working files (keeps cached Zig compiler for instant future builds!)
+            AppendLog("Cleaning up temporary build files (Zig compiler kept cached)...");
             try { Directory.Delete(tmpDir, true); } catch { }
 
             double apkMB = new FileInfo(finalApkPath).Length / (1024.0 * 1024.0);
+            string apkSizeStr = string.Format(CultureInfo.InvariantCulture, "{0:F1}", apkMB);
             SetProgress(100);
             AppendLog("");
             AppendLog("================================================================");
-            AppendLog($"  SUCCESS! Android APK built ({apkMB:0.1} MB):");
+            AppendLog($"  SUCCESS! Android APK built ({apkSizeStr} MB):");
             AppendLog($"  {finalApkPath}");
             AppendLog("================================================================");
             AppendLog("Next steps:");
@@ -1142,7 +1491,7 @@ namespace FestersQuestSetup
             AppendLog("  3. Both Bluetooth/USB gamepads and toggleable on-screen touch controls work out of the box!");
 
             var openRes = MessageBox.Show(
-                $"Android APK built successfully ({apkMB:0.1} MB)!\n\n{finalApkPath}\n\nCopy this file to your Android device and tap it to install.\n\nOpen the output folder now?",
+                $"Android APK built successfully ({apkSizeStr} MB)!\n\n{finalApkPath}\n\nCopy this file to your Android device and tap it to install.\n\nOpen the output folder now?",
                 "Android APK Ready",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Information);
