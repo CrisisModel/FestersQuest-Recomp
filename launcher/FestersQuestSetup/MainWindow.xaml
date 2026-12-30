@@ -471,12 +471,24 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Card 1: ROM & Install Location -->
+            <!-- Mode Selector: Express Zero-Install vs. Build From Source -->
             <Border Grid.Row="0" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                    BorderThickness="1" CornerRadius="8" Padding="5" Margin="0,0,0,10">
+                <UniformGrid Columns="2">
+                    <Button x:Name="BtnModeExpress" Style="{StaticResource GhostButton}"
+                            Content="⚡ Express Install  (No Tools Required)" Margin="0,0,4,0"/>
+                    <Button x:Name="BtnModeSource" Style="{StaticResource GhostButton}"
+                            Content="🛠 Build From Source  (UE 5.9 + VS 2022)" Margin="4,0,0,0"/>
+                </UniformGrid>
+            </Border>
+
+            <!-- Card 1: ROM & Install Location -->
+            <Border Grid.Row="1" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
                     BorderThickness="1" CornerRadius="10" Padding="15" Margin="0,0,0,10">
                 <StackPanel>
                     <DockPanel LastChildFill="False" Margin="0,0,0,10">
@@ -495,7 +507,7 @@
                         <Button x:Name="BtnBrowseRom" Style="{StaticResource GhostButton}" Grid.Column="2" Content="Browse..." Padding="12,6"/>
                     </Grid>
 
-                    <Grid>
+                    <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="105"/>
                             <ColumnDefinition Width="*"/>
@@ -505,15 +517,18 @@
                         <TextBox x:Name="BoxWorkspace" Grid.Column="1" Margin="0,0,8,0"/>
                         <Button x:Name="BtnBrowseWorkspace" Style="{StaticResource GhostButton}" Grid.Column="2" Content="Browse..." Padding="12,6"/>
                     </Grid>
+
+                    <CheckBox x:Name="ChkShortcutExpress" Style="{StaticResource ToggleSwitch}"
+                              Content="Create Desktop Shortcut (with Fester's Quest icon)" IsChecked="True" Margin="0,2,0,0"/>
                 </StackPanel>
             </Border>
 
-            <!-- Card 2: Compact Build Environment Status -->
-            <Border Grid.Row="1" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
-                    BorderThickness="1" CornerRadius="10" Padding="15" Margin="0,0,0,10">
+            <!-- Card 2: Build Environment (ONLY visible in Build From Source mode) -->
+            <Border x:Name="SourceEnvCard" Grid.Row="2" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                    BorderThickness="1" CornerRadius="10" Padding="15" Margin="0,0,0,10" Visibility="Collapsed">
                 <StackPanel>
                     <DockPanel LastChildFill="False" Margin="0,0,0,8">
-                        <TextBlock DockPanel.Dock="Left" Text="BUILD ENVIRONMENT" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource GoldAccent}" VerticalAlignment="Center"/>
+                        <TextBlock DockPanel.Dock="Left" Text="BUILD ENVIRONMENT (DEVELOPER SOURCE BUILD)" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource GoldAccent}" VerticalAlignment="Center"/>
                         <Button x:Name="BtnRefresh" Style="{StaticResource GhostButton}" DockPanel.Dock="Right" Content="Re-Check" Padding="12,4" FontSize="11"/>
                     </DockPanel>
 
@@ -545,8 +560,8 @@
                 </StackPanel>
             </Border>
 
-            <!-- Collapsible Advanced Options -->
-            <Expander Grid.Row="2" Header="Advanced Build Options" Foreground="#A2B0CE" FontSize="12" Margin="2,0,2,8">
+            <!-- Collapsible Advanced Source Build Options (ONLY visible in Build From Source mode) -->
+            <Expander x:Name="SourceOptionsExpander" Grid.Row="3" Header="Advanced Source Build Options" Foreground="#A2B0CE" FontSize="12" Margin="2,0,2,8" Visibility="Collapsed">
                 <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,6,0,0">
                     <UniformGrid Columns="2">
                         <CheckBox x:Name="ChkDeps"     Style="{StaticResource ToggleSwitch}" Content="Fetch &amp; build nesrecomp + SDL 3.4.22" IsChecked="True" Margin="0,4,14,4"/>
@@ -557,24 +572,24 @@
                 </Border>
             </Expander>
 
-            <!-- Live Progress & Build Log -->
-            <Border Grid.Row="3" Background="#090B12" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
+            <!-- Live Progress & Setup Log -->
+            <Border Grid.Row="4" Background="#090B12" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12">
                 <DockPanel>
                     <ProgressBar x:Name="ProgBar" DockPanel.Dock="Top" Height="6" Margin="0,0,0,8" Minimum="0" Maximum="100" Value="0"
                                  Background="#1A2133" Foreground="#32C47C" BorderThickness="0"/>
                     <TextBox x:Name="TxtLog" IsReadOnly="True" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                              HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5"
                              Background="#090B12" Foreground="#B9C7E2" BorderThickness="0" TextWrapping="NoWrap"
-                             Text="Ready to install. Select your legally dumped Fester's Quest (USA).nes ROM and click Install &amp; Build Game."/>
+                             Text="Express Install requires ZERO build tools or Unreal Engine. Select your legally dumped Fester's Quest (USA).nes ROM and click Install Fester's Quest."/>
                 </DockPanel>
             </Border>
 
             <!-- Setup View Footer Bar -->
-            <DockPanel Grid.Row="4" LastChildFill="False">
+            <DockPanel Grid.Row="5" LastChildFill="False">
                 <Button x:Name="BtnBackToPlay" Style="{StaticResource GhostButton}" DockPanel.Dock="Left" Content="← Back to Launcher" Visibility="Collapsed"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button x:Name="BtnCancel" Style="{StaticResource GhostButton}" Content="Cancel" IsEnabled="False" Margin="0,0,8,0"/>
-                    <Button x:Name="BtnBuild"  Style="{StaticResource InstallButton}" Content="Install &amp; Build Game"/>
+                    <Button x:Name="BtnBuild"  Style="{StaticResource InstallButton}" Content="⚡ Install Fester's Quest"/>
                 </StackPanel>
             </DockPanel>
         </Grid>

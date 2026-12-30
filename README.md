@@ -6,18 +6,18 @@ A clean-room, non-commercial static recompilation of **Fester's Quest** (NES, Su
 
 ---
 
-## Quick Start (User-Friendly Launcher & Setup App)
+## Quick Start (Zero-Install Express Setup!)
 
-1. Ensure you have **Git**, **CMake 3.20+**, **Visual Studio 2022** (with **Desktop development with C++** + **.NET Framework 4.8.1 SDK**), and **Unreal Engine 5.9** installed.
-2. Either:
-   - Download the pre-compiled **`FestersQuestSetup.exe`** from the **Releases** page (it can automatically clone this repository into your chosen install folder and also acts as your game launcher), **or**
-   - Clone this repository and double-click **`Setup_FestersQuest.bat`**.
-3. Inside the Setup Wizard:
-   - Verify prerequisites and Unreal Engine 5.9 path (auto-detected).
-   - Browse for your legally dumped `Fester's Quest (USA).nes` ROM (verified via SHA-256).
-   - Click **Build & Set Up Game** to automatically fetch & build `nesrecomp` + `SDL 3.4.22`, recompile `FestersQuestCore.dll`, generate UE5 materials & `Main.umap`, package the standalone game, and enable **Launch Fester's Quest**.
+**End users do NOT need Unreal Engine, Visual Studio, CMake, Git, or Python installed!**
 
-For CLI, manual build, and GitHub Actions release details, see **[BUILDING.md](BUILDING.md)**.
+1. Download **`FestersQuestSetup.exe`** from the **Releases** page.
+2. Run **`FestersQuestSetup.exe`**, select your legally dumped **`Fester's Quest (USA).nes`** ROM (`262,160` bytes), and click **`⚡ Install Fester's Quest`**.
+3. Express Install automatically:
+   - Downloads the clean-room UE 5.9 runtime pack (`FestersQuestUE-Win64.zip`) and `FestersQuest-RecompKit.zip` into a `FestersQuest25D` subfolder right next to the launcher.
+   - Uses a temporary portable Zig C compiler (cleaned up automatically after install) to run `NESRecomp.exe` on your ROM and compile native `FestersQuestCore.dll` locally in ~25 seconds.
+   - Switches straight to the **Play & Pre-Launch Settings** launcher where you can adjust 2.5D/Faithful 2D visuals, tilt angle, filters, ultrawide aspect, turbo fire, and controller options before hitting **PLAY**.
+
+*(Developers who want to compile UE 5.9 from source can switch the launcher to **Build From Source** or see **[BUILDING.md](BUILDING.md)**.)*
 
 ---
 

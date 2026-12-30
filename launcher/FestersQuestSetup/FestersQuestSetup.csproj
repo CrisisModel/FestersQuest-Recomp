@@ -22,6 +22,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
     <Resource Include="AppIcon.ico" />
     <Resource Include="AppIconBanner.png" />
     <AssemblyMetadata Include="RepoUrl" Value="$(FqRepoUrl)" />

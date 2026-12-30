@@ -112,8 +112,14 @@ Launch `Packaged\Windows\FestersQuestUE.exe`!
 ## Building & Releasing the Native Launcher (`FestersQuestSetup.exe`)
 
 ### Automated GitHub Actions Release (`.github/workflows/release-launcher.yml`)
-- **Automatic on push to `main`**: Whenever changes land in `launcher/`, `tools/`, `FestersQuestUE/`, or `recomp/`, the workflow computes the next SemVer tag (`v1.0.0` → `v1.0.1`), compiles `FestersQuestSetup.exe` with the version and repository URL embedded, smoke-tests it (`--self-test`), computes `SHA256SUMS.txt`, pushes the tag, and creates a GitHub Release.
+- **Automatic on push to `main`**: Whenever changes land in `launcher/`, `tools/`, `FestersQuestUE/`, or `recomp/`, the workflow computes the next SemVer tag (`v1.0.0` → `v1.0.1`), compiles both **`FestersQuestSetup.exe`** and **`FestersQuest-RecompKit.zip`** (clean-room `NESRecomp.exe` + pre-archived `libfq_runtime.a` built with portable Zig), smoke-tests the launcher (`--self-test`), computes `SHA256SUMS.txt`, pushes the tag, and publishes a GitHub Release.
   - Include `[minor]` or `feat:` in the commit message for a minor bump (`v1.0.x` → `v1.1.0`), or `[major]` / `BREAKING CHANGE` for a major bump (`v2.0.0`).
+- **Publishing the Clean-Room UE 5.9 Runtime Pack (`FestersQuestUE-Win64.zip`) for Express Install**:
+  Because GitHub's hosted runners don't have Unreal Engine 5.9 installed, package your local `Packaged\Windows\` once (and whenever UE 5.9 C++/assets change) using:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tools\package_runtime_release.ps1 -PackagedWindowsDir ".\Packaged\Windows"
+  ```
+  This strictly excludes `FestersQuestCore.dll`, `*.nes`, and `fq_settings.ini`, and outputs `dist\FestersQuestUE-Win64.zip`. Attach it to any GitHub Release—the launcher automatically locates the newest release containing `FestersQuestUE-Win64.zip`, so you don't need to re-upload it on launcher-only releases!
 - **Manual Release (`workflow_dispatch`)**: Run the workflow from the **Actions** tab to choose `patch`, `minor`, `major`, or a `custom` version (plus optional pre-release flag).
 - **Custom Git Server URL**: If hosting on a self-hosted server, optionally set the repository variable `FQ_REPO_URL` (defaults to `${{ github.server_url }}/${{ github.repository }}.git`).
 

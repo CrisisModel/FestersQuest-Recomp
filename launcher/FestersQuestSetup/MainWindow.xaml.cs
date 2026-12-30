@@ -3,8 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -17,20 +22,25 @@ namespace FestersQuestSetup
         private const long ExpectedRomSize = 262160;
         private const string DefaultSubfolderName = "FestersQuest25D";
         private const string LegacySubfolderName = "FestersQuestHD2D";
+        private const string ZigVersion = "0.14.0";
+        private const string ZigZipUrl = "https://ziglang.org/download/0.14.0/zig-windows-x86_64-0.14.0.zip";
 
         private readonly string _appVersion;
         private readonly string _defaultRepoUrl;
         private readonly string _configPath;
 
         private Process _activeProc;
-        private bool _cancelRequested;
+        private CancellationTokenSource _cts;
+        private bool _isBusy;
         private bool _romValid;
         private bool _loadingSettingsUI;
         private bool _userForcedSetup;
+        private bool _expressMode = true;
 
         public MainWindow()
         {
             InitializeComponent();
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
 
             _appVersion = App.GetMetadata("AppVersion", "1.0.0");
             _defaultRepoUrl = App.GetMetadata("RepoUrl", "");
@@ -41,6 +51,10 @@ namespace FestersQuestSetup
             Title = $"Fester's Quest 2.5D (v{_appVersion})";
             TxtVersion.Text = $"v{_appVersion}";
 
+            // Setup mode switcher
+            BtnModeExpress.Click += (_, __) => SetInstallMode(true);
+            BtnModeSource.Click += (_, __) => SetInstallMode(false);
+
             // Wire Setup View events
             BtnRefresh.Click += (_, __) => CheckPrerequisites();
             BtnBrowseWorkspace.Click += (_, __) => BrowseWorkspace();
@@ -48,8 +62,8 @@ namespace FestersQuestSetup
             BtnBrowseRom.Click += (_, __) => BrowseRom();
             BoxWorkspace.TextChanged += (_, __) => OnWorkspaceChanged();
             BoxRom.TextChanged += (_, __) => VerifyRomPath(BoxRom.Text);
-            BtnBuild.Click += async (_, __) => await StartBuildAsync();
-            BtnCancel.Click += (_, __) => CancelActiveProcess();
+            BtnBuild.Click += async (_, __) => await StartSetupAsync();
+            BtnCancel.Click += (_, __) => CancelActiveOperation();
             BtnBackToPlay.Click += (_, __) => { _userForcedSetup = false; RefreshViewMode(); };
 
             // Wire Play & Pre-Launch Settings View events
@@ -73,11 +87,42 @@ namespace FestersQuestSetup
             TglHaptics.Checked += (_, __) => OnSettingsControlChanged();
             TglHaptics.Unchecked += (_, __) => OnSettingsControlChanged();
 
-            Closing += (_, __) => CancelActiveProcess();
+            Closing += (_, __) => CancelActiveOperation();
 
             InitializeWorkspace();
-            CheckPrerequisites();
+            SetInstallMode(true);
             LoadGameSettingsIntoUI();
+            RefreshViewMode();
+        }
+
+        private void SetInstallMode(bool express)
+        {
+            _expressMode = express;
+            SourceEnvCard.Visibility = express ? Visibility.Collapsed : Visibility.Visible;
+            SourceOptionsExpander.Visibility = express ? Visibility.Collapsed : Visibility.Visible;
+            ChkShortcutExpress.Visibility = express ? Visibility.Visible : Visibility.Collapsed;
+
+            var activeBg = new SolidColorBrush(Color.FromRgb(35, 58, 107));
+            var activeBd = new SolidColorBrush(Color.FromRgb(82, 134, 240));
+            var idleBg = new SolidColorBrush(Color.FromRgb(20, 25, 38));
+            var idleBd = new SolidColorBrush(Color.FromRgb(36, 45, 68));
+
+            BtnModeExpress.Background = express ? activeBg : idleBg;
+            BtnModeExpress.BorderBrush = express ? activeBd : idleBd;
+            BtnModeSource.Background = express ? idleBg : activeBg;
+            BtnModeSource.BorderBrush = express ? idleBd : activeBd;
+
+            if (!express)
+            {
+                CheckPrerequisites();
+            }
+
+            if (!_isBusy)
+            {
+                TxtLog.Text = express
+                    ? "Express Install requires ZERO build tools or Unreal Engine. Select your legally dumped Fester's Quest (USA).nes ROM and click Install."
+                    : "Developer Source Build compiles everything locally using Git, CMake, Visual Studio 2022, .NET 4.8+ SDK, and Unreal Engine 5.9.";
+            }
             RefreshViewMode();
         }
 
@@ -87,14 +132,11 @@ namespace FestersQuestSetup
             string localSubfolder = Path.Combine(exeDir, DefaultSubfolderName);
             string legacySubfolder = Path.Combine(exeDir, LegacySubfolderName);
 
-            // 1. If launcher is placed directly inside an existing repository or packaged workspace, use it
             if (IsValidRepoDir(exeDir) || IsGameInstalled(exeDir))
             {
                 BoxWorkspace.Text = exeDir;
                 return;
             }
-
-            // 2. If the portable subfolder right next to the launcher already exists, prefer it!
             if (IsGameInstalled(localSubfolder) || IsValidRepoDir(localSubfolder))
             {
                 BoxWorkspace.Text = localSubfolder;
@@ -106,7 +148,6 @@ namespace FestersQuestSetup
                 return;
             }
 
-            // 3. Check saved custom folder if user previously installed elsewhere and it still exists
             try
             {
                 string legacyConfig = Path.Combine(
@@ -125,7 +166,6 @@ namespace FestersQuestSetup
             }
             catch { }
 
-            // 4. Default: clean subfolder right next to the launcher executable!
             BoxWorkspace.Text = localSubfolder;
         }
 
@@ -157,10 +197,18 @@ namespace FestersQuestSetup
             catch { return ""; }
         }
 
+        private static string GetCoreDllPathFor(string ws)
+        {
+            if (string.IsNullOrWhiteSpace(ws)) return "";
+            try { return Path.Combine(ws, "Packaged", "Windows", "FestersQuestUE", "Binaries", "Win64", "FestersQuestCore.dll"); }
+            catch { return ""; }
+        }
+
         private static bool IsGameInstalled(string ws)
         {
             string exe = GetGameExePathFor(ws);
-            return !string.IsNullOrEmpty(exe) && File.Exists(exe);
+            string dll = GetCoreDllPathFor(ws);
+            return !string.IsNullOrEmpty(exe) && File.Exists(exe) && !string.IsNullOrEmpty(dll) && File.Exists(dll);
         }
 
         private string GetSettingsIniPath()
@@ -176,12 +224,12 @@ namespace FestersQuestSetup
             string ws = BoxWorkspace.Text?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(BoxRom.Text) && !string.IsNullOrEmpty(ws))
             {
-                try
+                foreach (string cand in new[] {
+                    Path.Combine(ws, "Packaged", "Windows", "Fester's Quest (USA).nes"),
+                    Path.Combine(ws, "Fester's Quest (USA).nes") })
                 {
-                    string localRom = Path.Combine(ws, "Fester's Quest (USA).nes");
-                    if (File.Exists(localRom)) BoxRom.Text = localRom;
+                    try { if (File.Exists(cand)) { BoxRom.Text = cand; break; } } catch { }
                 }
-                catch { }
             }
 
             if (IsGameInstalled(ws))
@@ -195,11 +243,11 @@ namespace FestersQuestSetup
         {
             string ws = BoxWorkspace.Text?.Trim() ?? "";
             bool installed = IsGameInstalled(ws);
-            bool showPlay = installed && !_userForcedSetup && (_activeProc == null);
+            bool showPlay = installed && !_userForcedSetup && !_isBusy;
 
             PlayView.Visibility = showPlay ? Visibility.Visible : Visibility.Collapsed;
             SetupView.Visibility = showPlay ? Visibility.Collapsed : Visibility.Visible;
-            BtnBackToPlay.Visibility = (installed && _activeProc == null) ? Visibility.Visible : Visibility.Collapsed;
+            BtnBackToPlay.Visibility = (installed && !_isBusy) ? Visibility.Visible : Visibility.Collapsed;
 
             if (installed)
             {
@@ -207,7 +255,7 @@ namespace FestersQuestSetup
                 TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(91, 227, 161));
                 BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(22, 50, 40));
                 BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(38, 104, 78));
-                BtnBuild.Content = "Update & Rebuild Game";
+                BtnBuild.Content = _expressMode ? "⚡ Update / Reinstall Game" : "Update & Rebuild From Source";
             }
             else
             {
@@ -215,7 +263,7 @@ namespace FestersQuestSetup
                 TxtStatusPill.Foreground = new SolidColorBrush(Color.FromRgb(244, 206, 106));
                 BadgeStatus.Background = new SolidColorBrush(Color.FromRgb(49, 39, 20));
                 BadgeStatus.BorderBrush = new SolidColorBrush(Color.FromRgb(118, 92, 42));
-                BtnBuild.Content = "Install & Build Game";
+                BtnBuild.Content = _expressMode ? "⚡ Install Fester's Quest" : "Build & Install From Source";
             }
         }
 
@@ -239,10 +287,7 @@ namespace FestersQuestSetup
                 TglHaptics.IsChecked = s.EnableHDHaptics;
                 UpdateTiltReadout();
             }
-            finally
-            {
-                _loadingSettingsUI = false;
-            }
+            finally { _loadingSettingsUI = false; }
         }
 
         private GameSettings ReadSettingsFromUI()
@@ -268,25 +313,15 @@ namespace FestersQuestSetup
             bool is2D = CmbVisualMode.SelectedIndex == 1;
             double tilt = Math.Round(SldTilt.Value * 2.0) / 2.0;
             SldTilt.IsEnabled = !is2D;
-            if (is2D)
-            {
-                TxtTiltReadout.Text = "Disabled (Faithful 2D)";
-            }
-            else if (tilt <= 0.05)
-            {
-                TxtTiltReadout.Text = "0.0° (Faithful 2D)";
-            }
-            else
-            {
-                TxtTiltReadout.Text = string.Format(CultureInfo.InvariantCulture, "{0:0.0}°", tilt);
-            }
+            if (is2D) TxtTiltReadout.Text = "Disabled (Faithful 2D)";
+            else if (tilt <= 0.05) TxtTiltReadout.Text = "0.0° (Faithful 2D)";
+            else TxtTiltReadout.Text = string.Format(CultureInfo.InvariantCulture, "{0:0.0}°", tilt);
         }
 
         private void OnSettingsControlChanged()
         {
             if (_loadingSettingsUI) return;
             UpdateTiltReadout();
-
             string ws = BoxWorkspace.Text?.Trim() ?? "";
             if (IsGameInstalled(ws))
             {
@@ -313,15 +348,12 @@ namespace FestersQuestSetup
                 TglHaptics.IsChecked = def.EnableHDHaptics;
                 UpdateTiltReadout();
             }
-            finally
-            {
-                _loadingSettingsUI = false;
-            }
+            finally { _loadingSettingsUI = false; }
             OnSettingsControlChanged();
             TxtSettingsSaved.Text = "✓ Restored default settings";
         }
 
-        // ---------------- Toolchain & ROM Checks ----------------
+        // ---------------- Toolchain & ROM Helpers ----------------
 
         private static string FindExecutableInPath(string exeName, params string[] extraPaths)
         {
@@ -354,9 +386,7 @@ namespace FestersQuestSetup
                 {
                     FileName = vsWhere,
                     Arguments = "-version \"[17.0,18.0)\" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true
+                    UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
                 };
                 using (var p = Process.Start(psi))
                 {
@@ -381,31 +411,18 @@ namespace FestersQuestSetup
                     if (m.Success)
                     {
                         string raw = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Replace("\\\\", "\\");
-                        if (File.Exists(Path.Combine(raw, "Engine", "Build", "BatchFiles", "Build.bat")))
-                            return raw;
+                        if (File.Exists(Path.Combine(raw, "Engine", "Build", "BatchFiles", "Build.bat"))) return raw;
                     }
                 }
                 catch { }
             }
 
-            string[] candidates =
+            foreach (string c in new[] {
+                @"C:\Program Files\Epic Games\UE_5.9", @"D:\Program Files\Epic Games\UE_5.9",
+                @"D:\Epic Games\UE_5.9", @"E:\Program Files\Epic Games\UE_5.9",
+                @"E:\Games\Epic\UE_5.9", @"E:\Epic Games\UE_5.9", @"F:\Epic Games\UE_5.9" })
             {
-                @"C:\Program Files\Epic Games\UE_5.9",
-                @"D:\Program Files\Epic Games\UE_5.9",
-                @"D:\Epic Games\UE_5.9",
-                @"E:\Program Files\Epic Games\UE_5.9",
-                @"E:\Games\Epic\UE_5.9",
-                @"E:\Epic Games\UE_5.9",
-                @"F:\Epic Games\UE_5.9"
-            };
-            foreach (string c in candidates)
-            {
-                try
-                {
-                    if (File.Exists(Path.Combine(c, "Engine", "Build", "BatchFiles", "Build.bat")))
-                        return c;
-                }
-                catch { }
+                try { if (File.Exists(Path.Combine(c, "Engine", "Build", "BatchFiles", "Build.bat"))) return c; } catch { }
             }
             return null;
         }
@@ -416,23 +433,19 @@ namespace FestersQuestSetup
             var errBrush = new SolidColorBrush(Color.FromRgb(242, 125, 125));
 
             bool hasGit = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe") != null;
-            TxtGit.Text = hasGit ? "✓ Git" : "✕ Git";
-            TxtGit.Foreground = hasGit ? okBrush : errBrush;
+            TxtGit.Text = hasGit ? "✓ Git" : "✕ Git"; TxtGit.Foreground = hasGit ? okBrush : errBrush;
 
             bool hasCMake = FindExecutableInPath("cmake.exe", @"C:\Program Files\CMake\bin\cmake.exe") != null;
-            TxtCMake.Text = hasCMake ? "✓ CMake" : "✕ CMake";
-            TxtCMake.Foreground = hasCMake ? okBrush : errBrush;
+            TxtCMake.Text = hasCMake ? "✓ CMake" : "✕ CMake"; TxtCMake.Foreground = hasCMake ? okBrush : errBrush;
 
             bool hasVS = FindVS2022() != null;
-            TxtVS.Text = hasVS ? "✓ VS 2022 C++" : "✕ VS 2022 C++";
-            TxtVS.Foreground = hasVS ? okBrush : errBrush;
+            TxtVS.Text = hasVS ? "✓ VS 2022 C++" : "✕ VS 2022 C++"; TxtVS.Foreground = hasVS ? okBrush : errBrush;
 
             string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             bool hasNet =
                 File.Exists(Path.Combine(pf86, @"Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8.1\mscorlib.dll")) ||
                 File.Exists(Path.Combine(pf86, @"Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\mscorlib.dll"));
-            TxtNet.Text = hasNet ? "✓ .NET 4.8+ SDK" : "✕ .NET 4.8+ SDK";
-            TxtNet.Foreground = hasNet ? okBrush : errBrush;
+            TxtNet.Text = hasNet ? "✓ .NET 4.8+ SDK" : "✕ .NET 4.8+ SDK"; TxtNet.Foreground = hasNet ? okBrush : errBrush;
 
             if (string.IsNullOrWhiteSpace(BoxUE5.Text))
             {
@@ -457,9 +470,7 @@ namespace FestersQuestSetup
                 string hash;
                 using (var sha = SHA256.Create())
                 using (var stream = File.OpenRead(path))
-                {
                     hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToUpperInvariant();
-                }
 
                 if (hash == ExpectedSha256 && info.Length == ExpectedRomSize)
                 {
@@ -515,7 +526,12 @@ namespace FestersQuestSetup
             }
         }
 
-        // ---------------- Install & Build Pipeline ----------------
+        // ---------------- Logging, Downloads, Extraction & Processes ----------------
+
+        private void SetProgress(double val)
+        {
+            Dispatcher.BeginInvoke(new Action(() => ProgBar.Value = Math.Max(0, Math.Min(100, val))));
+        }
 
         private void AppendLog(string line)
         {
@@ -523,17 +539,10 @@ namespace FestersQuestSetup
             {
                 TxtLog.AppendText(line + Environment.NewLine);
                 TxtLog.ScrollToEnd();
-                if (line.Contains("1/6:")) ProgBar.Value = 12;
-                else if (line.Contains("2/6:")) ProgBar.Value = 24;
-                else if (line.Contains("3/6:")) ProgBar.Value = 40;
-                else if (line.Contains("4/6:")) ProgBar.Value = 58;
-                else if (line.Contains("5/6:")) ProgBar.Value = 75;
-                else if (line.Contains("6/6:")) ProgBar.Value = 92;
-                else if (line.Contains("BUILD COMPLETE")) ProgBar.Value = 100;
             }));
         }
 
-        private Task<int> RunProcessAsync(string fileName, string arguments, string workingDir)
+        private Task<int> RunProcessAsync(string fileName, string arguments, string workingDir, Dictionary<string, string> extraEnv = null)
         {
             var tcs = new TaskCompletionSource<int>();
             var psi = new ProcessStartInfo
@@ -546,6 +555,10 @@ namespace FestersQuestSetup
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            if (extraEnv != null)
+            {
+                foreach (var kv in extraEnv) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            }
 
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (_, e) => { if (e.Data != null) AppendLog(e.Data); };
@@ -565,11 +578,132 @@ namespace FestersQuestSetup
             return tcs.Task;
         }
 
-        private async Task StartBuildAsync()
+        private static string ParseOwnerRepo(string repoUrl)
+        {
+            if (string.IsNullOrWhiteSpace(repoUrl)) return "";
+            var m = Regex.Match(repoUrl, @"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        private async Task<Dictionary<string, string>> ResolveReleaseAssetsAsync(string ownerRepo, CancellationToken ct)
+        {
+            var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(ownerRepo)) return found;
+
+            using (var http = new HttpClient())
+            {
+                http.DefaultRequestHeaders.UserAgent.ParseAdd($"FestersQuestSetup/{_appVersion}");
+                http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                string url = $"https://api.github.com/repos/{ownerRepo}/releases?per_page=20";
+                string json = await http.GetStringAsync(url);
+
+                // Extract browser_download_url entries in release order (newest first -> first match wins!)
+                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                {
+                    string dl = m.Groups[1].Value;
+                    string fileName = Path.GetFileName(new Uri(dl).AbsolutePath);
+                    if (!found.ContainsKey(fileName))
+                    {
+                        found[fileName] = dl;
+                    }
+                }
+            }
+            return found;
+        }
+
+        private async Task DownloadFileWithProgressAsync(string url, string dstPath, string label, double progStart, double progEnd, CancellationToken ct)
+        {
+            AppendLog($"Downloading {label}...");
+            Directory.CreateDirectory(Path.GetDirectoryName(dstPath));
+            using (var http = new HttpClient())
+            {
+                http.Timeout = TimeSpan.FromMinutes(30);
+                http.DefaultRequestHeaders.UserAgent.ParseAdd($"FestersQuestSetup/{_appVersion}");
+                using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    long total = resp.Content.Headers.ContentLength ?? -1;
+                    long readTotal = 0;
+                    int lastPctLogged = -20;
+
+                    using (var src = await resp.Content.ReadAsStreamAsync())
+                    using (var dst = new FileStream(dstPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                    {
+                        byte[] buf = new byte[81920];
+                        int n;
+                        while ((n = await src.ReadAsync(buf, 0, buf.Length, ct)) > 0)
+                        {
+                            await dst.WriteAsync(buf, 0, n, ct);
+                            readTotal += n;
+                            if (total > 0)
+                            {
+                                double frac = (double)readTotal / total;
+                                SetProgress(progStart + frac * (progEnd - progStart));
+                                int pct = (int)(frac * 100);
+                                if (pct >= lastPctLogged + 20)
+                                {
+                                    lastPctLogged = pct;
+                                    AppendLog($"  {label}: {pct}% ({readTotal / (1024.0 * 1024.0):0.1} / {total / (1024.0 * 1024.0):0.1} MB)");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SetProgress(progEnd);
+        }
+
+        private static Task ExtractZipOverwriteAsync(string zipPath, string dstDir, CancellationToken ct)
+        {
+            return Task.Run(() =>
+            {
+                Directory.CreateDirectory(dstDir);
+                using (var archive = ZipFile.OpenRead(zipPath))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        string fullPath = Path.GetFullPath(Path.Combine(dstDir, entry.FullName));
+                        if (string.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(fullPath);
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
+                            entry.ExtractToFile(fullPath, true);
+                        }
+                    }
+                }
+            }, ct);
+        }
+
+        private static void CreateDesktopShortcut(string winDir)
+        {
+            string exePath = Path.Combine(winDir, "FestersQuestUE.exe");
+            string icoPath = Path.Combine(winDir, "FestersQuest.ico");
+            string iconLoc = File.Exists(icoPath) ? $"{icoPath},0" : $"{exePath},0";
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string lnkPath = Path.Combine(desktop, "Fester's Quest 2.5D.lnk");
+
+            // Use COM WScript.Shell via late binding (no interop DLL required!)
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return;
+            dynamic shell = Activator.CreateInstance(shellType);
+            dynamic lnk = shell.CreateShortcut(lnkPath);
+            lnk.TargetPath = exePath;
+            lnk.WorkingDirectory = winDir;
+            lnk.Description = "Fester's Quest 2.5D — Static Recompilation";
+            lnk.IconLocation = iconLoc;
+            lnk.Save();
+        }
+
+        // ---------------- Master Setup Entrypoint ----------------
+
+        private async Task StartSetupAsync()
         {
             string ws = BoxWorkspace.Text?.Trim() ?? "";
             string rom = BoxRom.Text?.Trim() ?? "";
-            string ue5 = BoxUE5.Text?.Trim() ?? "";
 
             if (string.IsNullOrEmpty(ws))
             {
@@ -579,11 +713,6 @@ namespace FestersQuestSetup
             if (string.IsNullOrEmpty(rom) || !File.Exists(rom))
             {
                 MessageBox.Show("Please select your legally dumped Fester's Quest (USA).nes ROM first.", "ROM Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            if (ChkUE.IsChecked == true && (string.IsNullOrEmpty(ue5) || !File.Exists(Path.Combine(ue5, "Engine", "Build", "BatchFiles", "Build.bat"))))
-            {
-                MessageBox.Show("Please select a valid Unreal Engine 5.9 folder (must contain Engine\\Build\\BatchFiles\\Build.bat).", "UE 5.9 Required", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -596,77 +725,26 @@ namespace FestersQuestSetup
             }
 
             SaveWorkspaceConfig(ws);
-            _cancelRequested = false;
+            _cts = new CancellationTokenSource();
+            _isBusy = true;
             TxtLog.Clear();
-            ProgBar.Value = 4;
+            SetProgress(3);
             BtnBuild.IsEnabled = false;
+            BtnModeExpress.IsEnabled = false;
+            BtnModeSource.IsEnabled = false;
             BtnCancel.IsEnabled = true;
             BtnBackToPlay.Visibility = Visibility.Collapsed;
 
             try
             {
-                string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
-                if (!IsValidRepoDir(ws))
-                {
-                    if (string.IsNullOrEmpty(_defaultRepoUrl))
-                    {
-                        AppendLog("[ERR] Folder does not contain tools\\build_and_package.ps1 and no repository URL was embedded.");
-                        return;
-                    }
-                    if (git == null)
-                    {
-                        AppendLog("[ERR] Git is required to clone the repository. Install Git for Windows (https://git-scm.com).");
-                        return;
-                    }
-
-                    string parentDir = Directory.GetParent(ws.TrimEnd('\\'))?.FullName ?? AppDomain.CurrentDomain.BaseDirectory;
-                    Directory.CreateDirectory(parentDir);
-                    AppendLog($"Cloning {_defaultRepoUrl} into {ws}...");
-                    int cloneCode = await RunProcessAsync(git, $"clone \"{_defaultRepoUrl}\" \"{ws}\"", parentDir);
-                    if (cloneCode != 0 || _cancelRequested)
-                    {
-                        AppendLog($"Git clone stopped with exit code {cloneCode}.");
-                        return;
-                    }
-                    ProgBar.Value = 8;
-                }
-                else if (git != null && Directory.Exists(Path.Combine(ws, ".git")))
-                {
-                    AppendLog("Checking for repository updates (git pull --ff-only)...");
-                    int pullCode = await RunProcessAsync(git, "pull --ff-only", ws);
-                    if (_cancelRequested) return;
-                    if (pullCode != 0)
-                    {
-                        AppendLog("Note: skipped auto-update (offline or local changes); continuing with local workspace.");
-                    }
-                }
-
-                string buildScript = Path.Combine(ws, "tools", "build_and_package.ps1");
-                var args = new List<string>
-                {
-                    "-NoProfile", "-ExecutionPolicy", "Bypass",
-                    "-File", $"\"{buildScript}\"",
-                    "-RomPath", $"\"{rom}\""
-                };
-                if (!string.IsNullOrEmpty(ue5)) { args.Add("-UE5Root"); args.Add($"\"{ue5}\""); }
-                if (ChkDeps.IsChecked != true) args.Add("-SkipDeps");
-                if (ChkCore.IsChecked != true) args.Add("-SkipCore");
-                if (ChkUE.IsChecked != true) args.Add("-SkipUE");
-                if (ChkShortcut.IsChecked == true) args.Add("-CreateDesktopShortcut");
-                if (allowUnverified) args.Add("-AllowUnverifiedRom");
-
-                int exitCode = await RunProcessAsync("powershell.exe", string.Join(" ", args), ws);
-                if (exitCode == 0 && !_cancelRequested && IsGameInstalled(ws))
-                {
-                    ProgBar.Value = 100;
-                    LoadGameSettingsIntoUI();
-                    _userForcedSetup = false;
-                    TxtSettingsSaved.Text = "✓ Installation complete! Ready to play.";
-                }
-                else if (!_cancelRequested)
-                {
-                    AppendLog(Environment.NewLine + $"Setup exited with code {exitCode}. Review the log above for details.");
-                }
+                if (_expressMode)
+                    await RunExpressInstallAsync(ws, rom, _cts.Token);
+                else
+                    await RunSourceBuildAsync(ws, rom, allowUnverified);
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLog("[CANCELLED] Setup cancelled by user.");
             }
             catch (Exception ex)
             {
@@ -675,21 +753,229 @@ namespace FestersQuestSetup
             finally
             {
                 _activeProc = null;
+                _isBusy = false;
+                _cts?.Dispose();
+                _cts = null;
                 BtnBuild.IsEnabled = true;
+                BtnModeExpress.IsEnabled = true;
+                BtnModeSource.IsEnabled = true;
                 BtnCancel.IsEnabled = false;
                 RefreshViewMode();
             }
         }
 
-        private void CancelActiveProcess()
+        private async Task RunExpressInstallAsync(string ws, string romPath, CancellationToken ct)
         {
-            _cancelRequested = true;
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string winDir = Path.Combine(ws, "Packaged", "Windows");
+            string winBinDir = Path.Combine(winDir, "FestersQuestUE", "Binaries", "Win64");
+            string tmpDir = Path.Combine(ws, "_tmp_recomp");
+            string kitDir = Path.Combine(tmpDir, "kit");
+            string zigDir = Path.Combine(tmpDir, "zig");
+            string genDir = Path.Combine(tmpDir, "gen_work");
+
+            Directory.CreateDirectory(winDir);
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            Directory.CreateDirectory(kitDir);
+            Directory.CreateDirectory(zigDir);
+            Directory.CreateDirectory(genDir);
+
+            // 1. Locate release packages (check local folder beside launcher first, else GitHub Releases API)
+            string localRuntimeZip = Path.Combine(exeDir, "FestersQuestUE-Win64.zip");
+            string localKitZip = Path.Combine(exeDir, "FestersQuest-RecompKit.zip");
+            string runtimeUrl = null, kitUrl = null;
+
+            if (!File.Exists(localRuntimeZip) || !File.Exists(localKitZip))
+            {
+                string ownerRepo = ParseOwnerRepo(_defaultRepoUrl);
+                AppendLog($"Checking latest releases on GitHub ({ownerRepo})...");
+                var assets = await ResolveReleaseAssetsAsync(ownerRepo, ct);
+                assets.TryGetValue("FestersQuestUE-Win64.zip", out runtimeUrl);
+                assets.TryGetValue("FestersQuest-RecompKit.zip", out kitUrl);
+            }
+
+            if (!File.Exists(localKitZip) && string.IsNullOrEmpty(kitUrl))
+                throw new InvalidOperationException("Could not find FestersQuest-RecompKit.zip on GitHub Releases or next to the launcher.");
+
+            if (!File.Exists(localRuntimeZip) && string.IsNullOrEmpty(runtimeUrl) && !File.Exists(Path.Combine(winDir, "FestersQuestUE.exe")))
+                throw new InvalidOperationException(
+                    "Pre-built UE 5.9 runtime (FestersQuestUE-Win64.zip) is not attached to a GitHub Release yet.\n" +
+                    "Upload FestersQuestUE-Win64.zip (built via tools\\package_runtime_release.ps1) to any Release, or switch to 'Build From Source'.");
+
+            // 2. Download & extract UE 5.9 clean-room runtime (if not already present or updating)
+            string runtimeZipPath = File.Exists(localRuntimeZip) ? localRuntimeZip : Path.Combine(tmpDir, "FestersQuestUE-Win64.zip");
+            if (!File.Exists(localRuntimeZip) && !string.IsNullOrEmpty(runtimeUrl))
+            {
+                await DownloadFileWithProgressAsync(runtimeUrl, runtimeZipPath, "UE 5.9 Runtime Pack", 5, 42, ct);
+            }
+            if (File.Exists(runtimeZipPath))
+            {
+                AppendLog("Extracting UE 5.9 game runtime...");
+                await ExtractZipOverwriteAsync(runtimeZipPath, winDir, ct);
+                SetProgress(50);
+            }
+
+            // 3. Download & extract FestersQuest-RecompKit.zip (~3.5 MB)
+            string kitZipPath = File.Exists(localKitZip) ? localKitZip : Path.Combine(tmpDir, "FestersQuest-RecompKit.zip");
+            if (!File.Exists(localKitZip))
+            {
+                await DownloadFileWithProgressAsync(kitUrl, kitZipPath, "Static Recomp Kit", 50, 56, ct);
+            }
+            AppendLog("Extracting FestersQuest-RecompKit...");
+            await ExtractZipOverwriteAsync(kitZipPath, kitDir, ct);
+            SetProgress(58);
+
+            // 4. Download & extract portable Zig 0.14.0 (zero systemwide install!)
+            string zigZipPath = Path.Combine(tmpDir, $"zig-{ZigVersion}.zip");
+            await DownloadFileWithProgressAsync(ZigZipUrl, zigZipPath, $"Portable Zig {ZigVersion} C Compiler", 58, 72, ct);
+            AppendLog("Extracting portable Zig compiler (temporary, cleaned up after build)...");
+            await ExtractZipOverwriteAsync(zigZipPath, zigDir, ct);
+            string zigExe = Directory.GetFiles(zigDir, "zig.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (string.IsNullOrEmpty(zigExe)) throw new FileNotFoundException("zig.exe not found after extraction.");
+            SetProgress(76);
+
+            // 5. Run NESRecomp.exe locally on user's legally dumped ROM -> generates C banks
+            AppendLog("Statically recompiling your Fester's Quest ROM to C11...");
+            string nesRecompExe = Path.Combine(kitDir, "NESRecomp.exe");
+            string gameToml = Path.Combine(kitDir, "game.toml");
+            string seedsTxt = Path.Combine(kitDir, "seeds.txt");
+            int nrCode = await RunProcessAsync(
+                nesRecompExe,
+                $"\"{romPath}\" --game \"{gameToml}\" --cycle-accurate --output-prefix game --cycle-seed-file \"{seedsTxt}\"",
+                genDir);
+            if (nrCode != 0 || ct.IsCancellationRequested)
+                throw new InvalidOperationException($"NESRecomp failed with exit code {nrCode}.");
+
+            string[] genFiles = Directory.GetFiles(Path.Combine(genDir, "generated"), "game_cyc*.c");
+            if (genFiles.Length == 0) throw new InvalidOperationException("NESRecomp generated zero C files.");
+            AppendLog($"Generated {genFiles.Length} native C translation units. Compiling FestersQuestCore.dll...");
+            SetProgress(82);
+
+            // 6. Compile ONLY generated C files + link pre-built clean-room libfq_runtime.a -> FestersQuestCore.dll!
+            Directory.CreateDirectory(winBinDir);
+            string coreDllOut = Path.Combine(winBinDir, "FestersQuestCore.dll");
+            var zigArgs = new List<string>
+            {
+                "c++", "-target", "x86_64-windows-gnu", "-shared", "-O2", "-static",
+                "-DNESRECOMP_NATIVE_INTERVALS=1", "-DNESRECOMP_PPU_HLE=1",
+                "-DNESRECOMP_PPU_NATIVE=1", "-DNESRECOMP_NATIVE_WAIT_LOOPS=1",
+                $"-I\"{Path.Combine(kitDir, "include")}\""
+            };
+            foreach (string f in genFiles) zigArgs.Add($"\"{f}\"");
+            zigArgs.Add($"\"{Path.Combine(kitDir, "FestersQuestCore.def")}\"");
+            zigArgs.Add($"\"{Path.Combine(kitDir, "libfq_runtime.a")}\"");
+            zigArgs.Add("-lws2_32");
+            zigArgs.Add("-lkernel32");
+            zigArgs.Add("-luser32");
+            zigArgs.Add("-o");
+            zigArgs.Add($"\"{coreDllOut}\"");
+
+            var zigEnv = new Dictionary<string, string>
+            {
+                ["ZIG_LOCAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_local_cache"),
+                ["ZIG_GLOBAL_CACHE_DIR"] = Path.Combine(tmpDir, "zig_global_cache")
+            };
+            int zigCode = await RunProcessAsync(zigExe, string.Join(" ", zigArgs), tmpDir, zigEnv);
+            if (zigCode != 0 || ct.IsCancellationRequested || !File.Exists(coreDllOut))
+                throw new InvalidOperationException($"Portable C compilation failed with exit code {zigCode}.");
+            SetProgress(94);
+
+            // 7. Copy user's ROM locally & create Desktop shortcut
+            string romDst = Path.Combine(winDir, "Fester's Quest (USA).nes");
+            if (!string.Equals(Path.GetFullPath(romPath), Path.GetFullPath(romDst), StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(romPath, romDst, true);
+            }
+
+            if (ChkShortcutExpress.IsChecked == true)
+            {
+                try
+                {
+                    CreateDesktopShortcut(winDir);
+                    AppendLog("Created Desktop shortcut: Fester's Quest 2.5D.lnk");
+                }
+                catch (Exception ex) { AppendLog("Note: could not create shortcut: " + ex.Message); }
+            }
+
+            // 8. Clean up temporary compiler & intermediate build files
+            AppendLog("Cleaning up temporary compiler files...");
+            try { Directory.Delete(tmpDir, true); } catch { }
+
+            SetProgress(100);
+            LoadGameSettingsIntoUI();
+            _userForcedSetup = false;
+            TxtSettingsSaved.Text = "✓ Express install complete! Ready to play.";
+        }
+
+        private async Task RunSourceBuildAsync(string ws, string rom, bool allowUnverified)
+        {
+            string ue5 = BoxUE5.Text?.Trim() ?? "";
+            if (ChkUE.IsChecked == true && (string.IsNullOrEmpty(ue5) || !File.Exists(Path.Combine(ue5, "Engine", "Build", "BatchFiles", "Build.bat"))))
+            {
+                MessageBox.Show("Please select a valid Unreal Engine 5.9 folder (must contain Engine\\Build\\BatchFiles\\Build.bat).", "UE 5.9 Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string git = FindExecutableInPath("git.exe", @"C:\Program Files\Git\cmd\git.exe");
+            if (!IsValidRepoDir(ws))
+            {
+                if (string.IsNullOrEmpty(_defaultRepoUrl))
+                    throw new InvalidOperationException("Folder does not contain tools\\build_and_package.ps1 and no repository URL was embedded.");
+                if (git == null)
+                    throw new InvalidOperationException("Git is required for Build From Source. Install Git for Windows (https://git-scm.com).");
+
+                string parentDir = Directory.GetParent(ws.TrimEnd('\\'))?.FullName ?? AppDomain.CurrentDomain.BaseDirectory;
+                Directory.CreateDirectory(parentDir);
+                AppendLog($"Cloning {_defaultRepoUrl} into {ws}...");
+                int cloneCode = await RunProcessAsync(git, $"clone \"{_defaultRepoUrl}\" \"{ws}\"", parentDir);
+                if (cloneCode != 0 || _cts.IsCancellationRequested)
+                    throw new InvalidOperationException($"Git clone failed with exit code {cloneCode}.");
+                SetProgress(12);
+            }
+            else if (git != null && Directory.Exists(Path.Combine(ws, ".git")))
+            {
+                AppendLog("Checking for repository updates (git pull --ff-only)...");
+                await RunProcessAsync(git, "pull --ff-only", ws);
+                if (_cts.IsCancellationRequested) return;
+            }
+
+            string buildScript = Path.Combine(ws, "tools", "build_and_package.ps1");
+            var args = new List<string>
+            {
+                "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", $"\"{buildScript}\"",
+                "-RomPath", $"\"{rom}\""
+            };
+            if (!string.IsNullOrEmpty(ue5)) { args.Add("-UE5Root"); args.Add($"\"{ue5}\""); }
+            if (ChkDeps.IsChecked != true) args.Add("-SkipDeps");
+            if (ChkCore.IsChecked != true) args.Add("-SkipCore");
+            if (ChkUE.IsChecked != true) args.Add("-SkipUE");
+            if (ChkShortcut.IsChecked == true) args.Add("-CreateDesktopShortcut");
+            if (allowUnverified) args.Add("-AllowUnverifiedRom");
+
+            int exitCode = await RunProcessAsync("powershell.exe", string.Join(" ", args), ws);
+            if (exitCode == 0 && !_cts.IsCancellationRequested && IsGameInstalled(ws))
+            {
+                SetProgress(100);
+                LoadGameSettingsIntoUI();
+                _userForcedSetup = false;
+                TxtSettingsSaved.Text = "✓ Source build complete! Ready to play.";
+            }
+            else if (!_cts.IsCancellationRequested)
+            {
+                AppendLog(Environment.NewLine + $"Source build exited with code {exitCode}. Review the log above for details.");
+            }
+        }
+
+        private void CancelActiveOperation()
+        {
+            try { _cts?.Cancel(); } catch { }
             try
             {
                 if (_activeProc != null && !_activeProc.HasExited)
                 {
                     _activeProc.Kill();
-                    AppendLog("[CANCELLED] Build process terminated by user.");
+                    AppendLog("[CANCELLED] Process terminated by user.");
                 }
             }
             catch { }
@@ -702,7 +988,6 @@ namespace FestersQuestSetup
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
             {
                 SaveWorkspaceConfig(ws);
-                // Persist latest launcher settings right before launching UE5
                 ReadSettingsFromUI().Save(GetSettingsIniPath());
                 TxtSettingsSaved.Text = "✓ Settings applied";
 
