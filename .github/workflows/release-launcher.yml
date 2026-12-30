@@ -62,11 +62,12 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          # Collect all existing vMAJOR.MINOR.PATCH tags and sort numerically
-          $Tags = git tag --list "v*" | Where-Object { $_ -match '^v(\d+)\.(\d+)\.(\d+)$' }
+          # Collect all existing tags (git tag --list always exits 0, avoiding stale LASTEXITCODE=1)
+          $AllTags = @(git tag --list)
+          $SemVerTags = $AllTags | Where-Object { $_ -match '^v(\d+)\.(\d+)\.(\d+)$' }
           $Latest = $null
-          if ($Tags) {
-              $Latest = $Tags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1
+          if ($SemVerTags) {
+              $Latest = $SemVerTags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1
           }
 
           if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_BUMP -eq "custom") {
@@ -101,8 +102,8 @@ jobs:
           }
 
           $Tag = "v$NextVer"
-          # Ensure we never collide with an existing tag
-          while (git rev-parse -q --verify "refs/tags/$Tag" 2>$null) {
+          # Ensure we never collide with an existing tag (pure PowerShell check so LASTEXITCODE stays 0)
+          while ($AllTags -contains $Tag) {
               $Parts = $NextVer.Split('.')
               $NextVer = "$($Parts[0]).$($Parts[1]).$([int]$Parts[2] + 1)"
               $Tag = "v$NextVer"
@@ -112,6 +113,7 @@ jobs:
           Write-Host "Next version : $NextVer ($Tag)"
           "version=$NextVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$Tag"         | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
 
       - name: Build FestersQuestSetup.exe (native Windows WPF .NET 4.8)
         shell: pwsh
@@ -127,10 +129,12 @@ jobs:
             -o dist `
             -p:Version=$env:VERSION `
             -p:FqRepoUrl=$env:REPO_URL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           if (-not (Test-Path "dist/FestersQuestSetup.exe")) {
               throw "Build succeeded but dist/FestersQuestSetup.exe was not found!"
           }
+          exit 0
 
       - name: Smoke-test compiled launcher & compute SHA-256
         shell: pwsh
