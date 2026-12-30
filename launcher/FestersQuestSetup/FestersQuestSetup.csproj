@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Resource Include="AppIcon.ico" />
+    <Resource Include="AppIconBanner.png" />
     <AssemblyMetadata Include="RepoUrl" Value="$(FqRepoUrl)" />
     <AssemblyMetadata Include="AppVersion" Value="$(Version)" />
   </ItemGroup>
