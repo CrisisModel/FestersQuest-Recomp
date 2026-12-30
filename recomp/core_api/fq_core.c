@@ -764,7 +764,14 @@ static void fq_decode_rom_map_cell(const uint8_t *bp, int bank, int32_t tx, int3
     uint8_t pal       = attr_byte & 0x03;
 
     uint16_t meta = 0;
-    dst->abs_chr_tile = fq_resolve_abs_chr_tile(bg_table, raw_tile);
+    if (bank == 0) {
+        /* Overworld uses CHR Bank 0 (0x00000) for West zone (mx <= 95) and CHR Bank 1 (0x01000) for East zone (mx >= 112),
+         * with identical shared tiles across mx = 96..111. Pin abs_chr_tile deterministically by world X (tx >= 208 -> mx >= 104)
+         * so ultrawide viewports render BOTH zones simultaneously with zero tile garbling or popping when crossing the bridge! */
+        dst->abs_chr_tile = (uint16_t)(((tx >= 208) ? 256u : 0u) + raw_tile);
+    } else {
+        dst->abs_chr_tile = fq_resolve_abs_chr_tile(bg_table, raw_tile);
+    }
     dst->palette_idx  = pal;
     dst->raw_tile     = raw_tile;
     dst->tile_class   = fq_classify_rom_metatile(bank, mt, quad, mode, raw_tile, pal, attr_byte, &meta);

@@ -431,6 +431,13 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 	FolColors.Reset();
 
 	const int32 BgOffset = (Snapshot.bg_table != 0) ? 256 : 0;
+	const uint32 BgChrBase = Snapshot.chr_bank_offsets[Snapshot.bg_table ? 4 : 0];
+	const bool bOverworldDualChr = (Snapshot.game.mode == FQ_MODE_OVERWORLD) &&
+	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
+	auto GetBgTileSlot = [&](const FqTileCell& InCell) -> int32
+	{
+		return bOverworldDualChr ? (static_cast<int32>(InCell.abs_chr_tile) & 511) : (BgOffset + InCell.raw_tile);
+	};
 	const int32 PadLeft = FQ_EXT_PAD_LEFT;
 	const int32 PadTop  = FQ_EXT_PAD_TOP;
 	const float FineX = static_cast<float>(Snapshot.fine_scroll_x) * FQ_PX_SCALE;
@@ -718,7 +725,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const bool bIsRight  = (Cell.reserved & 0x20) != 0;
 
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 				// Row 0 = raised pitched striped metal awning roof (58 -> 52 cm);
 				// Rows 1..5 = steeply pitched 3D storefront ("HOT DOGS" sign, windows, counter) from 52 cm down to 0 cm!
@@ -797,7 +804,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const FVector EmbNorm = FVector(BotZ - TopZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
 
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 				const FLinearColor EmbFaceTint(EdgeFade * 0.90f, EdgeFade * 0.92f, EdgeFade * 0.96f, 1.0f);
 				AppendQuad(
@@ -872,7 +879,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const FVector FrontNorm = FVector(BotZ - TopZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
 
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 				const FLinearColor FrontTint(EdgeFade * 0.88f, EdgeFade * 0.90f, EdgeFade * 0.94f, 1.0f);
 				AppendQuad(
@@ -958,7 +965,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 
 				const FVector HouseNorm = FVector(BotZ - TopZ, 0.0f, FQ_TILE_SIZE).GetSafeNormal();
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 				const FLinearColor FaceTint(EdgeFade, EdgeFade, EdgeFade, 1.0f);
 				AppendQuad(
@@ -1043,15 +1050,22 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				continue;
 			}
 
-			// 6. SMOOTH CYLINDRICAL STONE PILLARS (Bank 1: 6D/6E/6F vertical N-S & 5D/5E/5F/70 horizontal E-W)
-			// Subdivided into smooth curved half-cylinder arches with per-vertex analytical cylindrical normals!
+			// 6. SMOOTH UNIFORM CYLINDRICAL STONE PILLARS (Bank 1: 6D/6E/6F vertical N-S & 5D/5E/5F/70 horizontal E-W)
+			// Constant-radius 8-segment half-cylinder with smooth analytical vertex normals and solid semicircular end caps
+			// (ZERO pinching or crushing at the top/bottom ends, ZERO kinks along the fluted barrel!)
 			if (Cell.tile_class == FQ_TILE_PILLAR)
 			{
 				const bool bHorizontal = (Cell.reserved & 0x01) != 0;
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 				const FLinearColor CylTint(EdgeFade, EdgeFade, EdgeFade, 1.0f);
 				constexpr int32 Subdiv = 4;
+
+				// Clean uniform grey stone UV for sealed semicircular end caps (no dirt/shadow smearing!)
+				FVector2D CapUVMin, CapUVMax;
+				GetAtlasTileUV(BgOffset + 0xA2, Cell.palette_idx & 3, CapUVMin, CapUVMax);
+				const FVector2D SolidStoneUVMin(FMath::Lerp(CapUVMin.X, CapUVMax.X, 0.30f), FMath::Lerp(CapUVMin.Y, CapUVMax.Y, 0.40f));
+				const FVector2D SolidStoneUVMax(FMath::Lerp(CapUVMin.X, CapUVMax.X, 0.70f), FMath::Lerp(CapUVMin.Y, CapUVMax.Y, 0.70f));
 
 				if (!bHorizontal)
 				{
@@ -1059,10 +1073,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 					const int32 LocalRow   = static_cast<int32>((Cell.reserved >> 1) & 0x07);
 					const bool bIsRightCol = (Cell.reserved & 0x10) != 0;
 					const float UBase      = bIsRightCol ? 0.5f : 0.0f;
-					constexpr float CylR   = 20.0f;
-
-					const float TopMul = (LocalRow == 0) ? 0.0f : 1.0f;
-					const float BotMul = (LocalRow == 5) ? 0.0f : 1.0f;
+					constexpr float CylR   = 16.0f;
 
 					for (int32 s = 0; s < Subdiv; ++s)
 					{
@@ -1079,26 +1090,40 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 						const float Sin1 = FMath::Sin(PI * U1);
 						const float Cos1 = FMath::Cos(PI * U1);
 
-						const float Z00 = CylR * Sin0 * TopMul;
-						const float Z01 = CylR * Sin1 * TopMul;
-						const float Z10 = CylR * Sin0 * BotMul;
-						const float Z11 = CylR * Sin1 * BotMul;
+						// Constant cylinder height along the entire length -> perfectly straight, unwarped flutes!
+						const float Z0 = CylR * Sin0;
+						const float Z1 = CylR * Sin1;
 
-						const FVector BarrelN0 = FVector(0.0f, -Cos0, FMath::Max(0.15f, Sin0)).GetSafeNormal();
-						const FVector BarrelN1 = FVector(0.0f, -Cos1, FMath::Max(0.15f, Sin1)).GetSafeNormal();
-						const FVector N0 = (LocalRow == 0) ? FVector(0.35f, -Cos0 * 0.5f, 0.85f).GetSafeNormal() : BarrelN0;
-						const FVector N1 = (LocalRow == 0) ? FVector(0.35f, -Cos1 * 0.5f, 0.85f).GetSafeNormal() : BarrelN1;
-						const FVector N2 = (LocalRow == 5) ? FVector(-0.55f, -Cos1 * 0.35f, 0.78f).GetSafeNormal() : BarrelN1;
-						const FVector N3 = (LocalRow == 5) ? FVector(-0.55f, -Cos0 * 0.35f, 0.78f).GetSafeNormal() : BarrelN0;
+						const FVector N0 = FVector(0.0f, -Cos0, FMath::Max(0.18f, Sin0)).GetSafeNormal();
+						const FVector N1 = FVector(0.0f, -Cos1, FMath::Max(0.18f, Sin1)).GetSafeNormal();
 
 						const FVector2D SubUVMin(FMath::Lerp(UVMin.X, UVMax.X, F0), UVMin.Y);
 						const FVector2D SubUVMax(FMath::Lerp(UVMin.X, UVMax.X, F1), UVMax.Y);
 
 						AppendSmoothQuad(
 							TileVerts, TileTris, TileNormals, TileUVs, TileColors,
-							FVector(TopX, Y0, Z00), FVector(TopX, Y1, Z01),
-							FVector(BotX, Y1, Z11), FVector(BotX, Y0, Z10),
-							N0, N1, N2, N3, SubUVMin, SubUVMax, CylTint);
+							FVector(TopX, Y0, Z0), FVector(TopX, Y1, Z1),
+							FVector(BotX, Y1, Z1), FVector(BotX, Y0, Z0),
+							N0, N1, N1, N0, SubUVMin, SubUVMax, CylTint);
+
+						// Sealed semicircular North back cap at Row 0 TopX (keeps full cylinder volume & crisp shadow)
+						if (LocalRow == 0)
+						{
+							AppendQuad(
+								TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+								FVector(TopX, Y1, Z1),   FVector(TopX, Y0, Z0),
+								FVector(TopX, Y0, 0.0f), FVector(TopX, Y1, 0.0f),
+								FVector(1.0f, 0.0f, 0.0f), SolidStoneUVMin, SolidStoneUVMax, EastWallTint * 0.85f);
+						}
+						// Sealed semicircular South front rim at Row 5 BotX (solid round cylinder base!)
+						if (LocalRow == 5)
+						{
+							AppendQuad(
+								TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+								FVector(BotX, Y0, Z0),   FVector(BotX, Y1, Z1),
+								FVector(BotX, Y1, 0.0f), FVector(BotX, Y0, 0.0f),
+								FVector(-1.0f, 0.0f, 0.0f), SolidStoneUVMin, SolidStoneUVMax, SouthWallTint * 0.82f);
+						}
 					}
 				}
 				else
@@ -1108,10 +1133,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 					const bool bIsWestCap = (Cell.reserved & 0x04) != 0;
 					const bool bIsEastCap = (Cell.reserved & 0x08) != 0;
 					const float VBase     = bIsBotRow ? 0.5f : 0.0f;
-					constexpr float CylR  = 18.0f;
-
-					const float LeftMul  = bIsWestCap ? 0.0f : 1.0f;
-					const float RightMul = bIsEastCap ? 0.0f : 1.0f;
+					constexpr float CylR  = 16.0f;
 
 					for (int32 s = 0; s < Subdiv; ++s)
 					{
@@ -1128,26 +1150,37 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 						const float Sin1 = FMath::Sin(PI * V1);
 						const float Cos1 = FMath::Cos(PI * V1);
 
-						const float Z00 = CylR * Sin0 * LeftMul;
-						const float Z01 = CylR * Sin0 * RightMul;
-						const float Z10 = CylR * Sin1 * LeftMul;
-						const float Z11 = CylR * Sin1 * RightMul;
+						const float Z0 = CylR * Sin0;
+						const float Z1 = CylR * Sin1;
 
-						const FVector BarrelN0 = FVector(Cos0, 0.0f, FMath::Max(0.15f, Sin0)).GetSafeNormal();
-						const FVector BarrelN1 = FVector(Cos1, 0.0f, FMath::Max(0.15f, Sin1)).GetSafeNormal();
-						const FVector N0 = bIsWestCap ? FVector(Cos0 * 0.5f, -0.55f, 0.72f).GetSafeNormal() : BarrelN0;
-						const FVector N3 = bIsWestCap ? FVector(Cos1 * 0.5f, -0.55f, 0.72f).GetSafeNormal() : BarrelN1;
-						const FVector N1 = bIsEastCap ? FVector(Cos0 * 0.5f,  0.55f, 0.72f).GetSafeNormal() : BarrelN0;
-						const FVector N2 = bIsEastCap ? FVector(Cos1 * 0.5f,  0.55f, 0.72f).GetSafeNormal() : BarrelN1;
+						const FVector N0 = FVector(Cos0, 0.0f, FMath::Max(0.18f, Sin0)).GetSafeNormal();
+						const FVector N1 = FVector(Cos1, 0.0f, FMath::Max(0.18f, Sin1)).GetSafeNormal();
 
 						const FVector2D SubUVMin(UVMin.X, FMath::Lerp(UVMin.Y, UVMax.Y, F0));
 						const FVector2D SubUVMax(UVMax.X, FMath::Lerp(UVMin.Y, UVMax.Y, F1));
 
 						AppendSmoothQuad(
 							TileVerts, TileTris, TileNormals, TileUVs, TileColors,
-							FVector(X0, LeftY, Z00), FVector(X0, RightY, Z01),
-							FVector(X1, RightY, Z11), FVector(X1, LeftY, Z10),
-							N0, N1, N2, N3, SubUVMin, SubUVMax, CylTint);
+							FVector(X0, LeftY, Z0), FVector(X0, RightY, Z0),
+							FVector(X1, RightY, Z1), FVector(X1, LeftY, Z1),
+							N0, N0, N1, N1, SubUVMin, SubUVMax, CylTint);
+
+						if (bIsWestCap)
+						{
+							AppendQuad(
+								TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+								FVector(X0, LeftY, Z0),   FVector(X1, LeftY, Z1),
+								FVector(X1, LeftY, 0.0f), FVector(X0, LeftY, 0.0f),
+								FVector(0.0f, -1.0f, 0.0f), SolidStoneUVMin, SolidStoneUVMax, WestWallTint * 0.90f);
+						}
+						if (bIsEastCap)
+						{
+							AppendQuad(
+								TileVerts, TileTris, TileNormals, TileUVs, TileColors,
+								FVector(X1, RightY, Z1),   FVector(X0, RightY, Z0),
+								FVector(X0, RightY, 0.0f), FVector(X1, RightY, 0.0f),
+								FVector(0.0f, 1.0f, 0.0f), SolidStoneUVMin, SolidStoneUVMax, EastWallTint * 0.85f);
+						}
 					}
 				}
 				continue;
@@ -1162,7 +1195,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				const bool bSouthCap   = (Cell.reserved & 0x04) != 0;
 
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 				// Flat road & painted rail shadow underneath at Z = 0 cm
 				AppendQuad(
@@ -1287,7 +1320,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 				}
 
 				FVector2D UVMin, UVMax;
-				GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+				GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 				FVector2D MetalUVMin, MetalUVMax;
 				GetAtlasTileUV(BgOffset + 0x01, 3, MetalUVMin, MetalUVMax); // Clean uniform dark-grey steel
 
@@ -1398,7 +1431,7 @@ void AFQWorldRendererActor::BuildHD2DTopDownGeometry(const FqFrameSnapshot& Snap
 			}
 
 			FVector2D UVMin, UVMax;
-			GetAtlasTileUV(BgOffset + Cell.raw_tile, Cell.palette_idx & 3, UVMin, UVMax);
+			GetAtlasTileUV(GetBgTileSlot(Cell), Cell.palette_idx & 3, UVMin, UVMax);
 
 			// Top face with smooth per-vertex peripheral fade (zero banding on asphalt/grass!)
 			{
@@ -1517,6 +1550,13 @@ void AFQWorldRendererActor::BuildHD2D3DCorridorGeometry(const FqFrameSnapshot& S
 	TileColors.Reset();
 
 	const int32 BgOffset = (Snapshot.bg_table != 0) ? 256 : 0;
+	const uint32 BgChrBase = Snapshot.chr_bank_offsets[Snapshot.bg_table ? 4 : 0];
+	const bool bOverworldDualChr = (Snapshot.game.mode == FQ_MODE_OVERWORLD) &&
+	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
+	auto GetBgTileSlot = [&](const FqTileCell& InCell) -> int32
+	{
+		return bOverworldDualChr ? (static_cast<int32>(InCell.abs_chr_tile) & 511) : (BgOffset + InCell.raw_tile);
+	};
 	const int32 PadLeft = FQ_EXT_PAD_LEFT;
 	const int32 PadTop  = FQ_EXT_PAD_TOP;
 

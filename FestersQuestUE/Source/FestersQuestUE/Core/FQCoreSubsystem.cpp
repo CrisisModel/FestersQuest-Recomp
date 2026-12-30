@@ -639,6 +639,9 @@ void UFQCoreSubsystem::RebuildFaithful2DWideTexture()
 
 	// Pass 1: Pixel-exact extended background tiles (zero 3D effects, zero tile seams, full authentic NES palette!)
 	const int32 BgOffset = (LatestSnapshot->bg_table != 0) ? 256 : 0;
+	const uint32 BgChrBase = LatestSnapshot->chr_bank_offsets[LatestSnapshot->bg_table ? 4 : 0];
+	const bool bOverworldDualChr = (LatestSnapshot->game.mode == FQ_MODE_OVERWORLD) &&
+	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
 	const int32 FineX = LatestSnapshot->fine_scroll_x;
 	const int32 FineY = LatestSnapshot->fine_scroll_y;
 	const int32 MinGy = FMath::Max(0, FQ_EXT_PAD_TOP);
@@ -657,9 +660,18 @@ void UFQCoreSubsystem::RebuildFaithful2DWideTexture()
 			const FqTileCell& Cell = LatestSnapshot->ext_tiles[gy * FQ_EXT_GRID_W + gx];
 			if (Cell.valid == 0) continue;
 
-			const int32 Tile = (BgOffset + Cell.raw_tile) & 511;
-			const int32 BankSlot = (Tile >> 6) & 7;
-			const uint32 ByteOff = (LatestSnapshot->chr_bank_offsets[BankSlot] + ((Tile & 63) * 16)) % static_cast<uint32>(ChrSize);
+			uint32 ByteOff = 0;
+			if (bOverworldDualChr)
+			{
+				// Simultaneously supports Overworld CHR Bank 0 (abs 0..255) and CHR Bank 1 (abs 256..511) across ultrawide!
+				ByteOff = (static_cast<uint32>(Cell.abs_chr_tile & 511) * 16u) % static_cast<uint32>(ChrSize);
+			}
+			else
+			{
+				const int32 Tile = (BgOffset + Cell.raw_tile) & 511;
+				const int32 BankSlot = (Tile >> 6) & 7;
+				ByteOff = (LatestSnapshot->chr_bank_offsets[BankSlot] + ((Tile & 63) * 16)) % static_cast<uint32>(ChrSize);
+			}
 			const uint8* TilePtr = ChrRom + ByteOff;
 			const uint32* Pal = BgPal[Cell.palette_idx & 3];
 
@@ -793,6 +805,9 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 	constexpr int32 Pad = 4;
 	uint32* BaseDst = AtlasScratchBase.GetData();
 	const uint32 UniversalBg = LatestSnapshot->palette_argb[0] | 0xFF000000u;
+	const uint32 BgChrBase = LatestSnapshot->chr_bank_offsets[LatestSnapshot->bg_table ? 4 : 0];
+	const bool bOverworldDualChr = (LatestSnapshot->game.mode == FQ_MODE_OVERWORLD) &&
+	                               (BgChrBase == 0x00000u || BgChrBase == 0x01000u);
 
 	for (int32 PalSet = 0; PalSet < 8; ++PalSet)
 	{
@@ -808,8 +823,18 @@ void UFQCoreSubsystem::RebuildLiveChrAtlasTexture()
 
 		for (int32 Tile = 0; Tile < 512; ++Tile)
 		{
-			const int32 BankSlot = (Tile >> 6) & 7; // 64 tiles per 1KB CHR bank
-			const uint32 ByteOff = (LatestSnapshot->chr_bank_offsets[BankSlot] + ((Tile & 63) * 16)) % static_cast<uint32>(ChrSize);
+			uint32 ByteOff = 0;
+			if (!bIsSpritePal && bOverworldDualChr)
+			{
+				// Pack BOTH Overworld BG CHR banks simultaneously into the BG atlas quadrants:
+				// Tiles 0..255 = CHR Bank 0 (0x00000, West zone), Tiles 256..511 = CHR Bank 1 (0x01000, East zone)!
+				ByteOff = (static_cast<uint32>(Tile) * 16u) % static_cast<uint32>(ChrSize);
+			}
+			else
+			{
+				const int32 BankSlot = (Tile >> 6) & 7; // 64 tiles per 1KB CHR bank
+				ByteOff = (LatestSnapshot->chr_bank_offsets[BankSlot] + ((Tile & 63) * 16)) % static_cast<uint32>(ChrSize);
+			}
 			const uint8* TilePtr = ChrRom + ByteOff;
 
 			const int32 TileCol = Tile & 31;
