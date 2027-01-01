@@ -1,0 +1,43 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Fester's Quest",
+  "wikidata": "Q1835554",
+  "project": "FestersQuest-Recomp",
+  "system": "NES",
+  "type": "recomp",
+  "status": "playable",
+  "original": {
+    "region": "USA",
+    "sha1": "df91b37aabcf7742bb80ec2b7f5384df7940be58",
+    "size": 262160
+  },
+  "targets": [
+    "Windows",
+    "Android"
+  ],
+  "toolchain": [
+    "nesrecomp",
+    "Unreal Engine 5.9",
+    "SDL 3.4.22"
+  ],
+  "approach": "Clean-room static recompilation via nesrecomp with an Unreal Engine 5.9 2.5D and faithful 2D renderer.",
+  "maintainers": [
+    {
+      "name": "CrisisModel",
+      "link": "https://github.com/CrisisModel"
+    }
+  ],
+  "links": [
+    {
+      "label": "nesrecomp",
+      "url": "https://github.com/RetroPortingToolKit/nesrecomp"
+    }
+  ],
+  "tags": [
+    "2.5d",
+    "ultrawide",
+    "crt-filters",
+    "steam-controller"
+  ],
+  "notes": "Clean-room, non-commercial recompilation (contains zero ROM data; users supply their own Fester's Quest (USA).nes during setup). Features 2.5D mode (0-35° tilt), Faithful 2D mode (ultrawide and true 4:3), full-map ultrawide up to 32:9, 6 graphical filters, zero-flicker 64-sprite rendering, 48 kHz 2A03+DPCM audio, native SDL 3.4.22 Steam Controller (2026) and gamepad HID support, NMI-locked turbo fire, and no save states (Hard Reset only). Ships with a zero-install Windows setup launcher and an Android arm64 APK builder."
+}
